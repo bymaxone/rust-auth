@@ -365,6 +365,11 @@ async fn a_named_session_missing_from_its_family_set_is_removed_and_named_too() 
     assert!(!alive(&redis, plane, &named).await);
 }
 
+async fn holds_access_entry(redis: &common::TestRedis) -> bool {
+    let keys = redis.all_keys().await;
+    keys.iter().any(|key| key.starts_with("auth:rvs:"))
+}
+
 #[tokio::test]
 async fn a_single_revoke_refused_the_set_command_is_completed_by_repeating_it() {
     let Some(redis) = common::try_start().await else {
@@ -372,17 +377,20 @@ async fn a_single_revoke_refused_the_set_command_is_completed_by_repeating_it() 
     };
     assert!(refuse_engine_writes(redis.url(), &[]).await);
     let Some(engine) = restricted_engine(redis.url()) else { unreachable!() };
-    let (user, _, [first, second]) = two_session_sign_in(&engine).await;
+    let (user, access, [first, second]) = two_session_sign_in(&engine).await;
     let hash = token_hash(&first);
 
     assert!(admin(redis.url(), "ACL", &["SETUSER", "engine", "-set"]).await);
     let outcome = engine.revoke_user_session("t1", &user, &hash).await;
     assert!(outcome.is_err(), "{outcome:?}");
     assert!(redis.get(&format!("auth:rt:{hash}")).await.is_some());
+    assert!(!holds_access_entry(&redis).await);
 
     assert!(admin(redis.url(), "ACL", &["SETUSER", "engine", "+set"]).await);
     let retried = engine.revoke_user_session("t1", &user, &hash).await;
     assert!(retried.is_ok(), "{retried:?}");
+    assert!(holds_access_entry(&redis).await);
+    assert!(engine.verify_access_token(&access).await.is_err());
     assert!(!refreshes(&engine, &first).await);
     assert!(!refreshes(&engine, &second).await);
 }

@@ -545,9 +545,9 @@ impl AuthEngine {
             .await
     }
 
-    /// Revoke the current platform session (`POST /auth/platform/logout`): every revocation
-    /// write is attempted and the first failure is answered, so `Ok` means the access token, the
-    /// refresh session and the grace pointer are all gone.
+    /// Revoke the current platform session (`POST /auth/platform/logout`): the first failed
+    /// revocation write is answered, so `Ok` means the access token, the refresh session and the
+    /// grace pointer are all gone.
     ///
     /// # Errors
     ///
