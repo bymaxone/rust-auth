@@ -61,9 +61,8 @@ impl AuthEngine {
     /// A live session read is deleted only once the sign-in has ended: a refused family
     /// removal leaves it refreshing until a repeated logout succeeds. A
     /// `204` is never answered unless every write succeeded. A session already rotated or evicted
-    /// ([`AuthError::SessionNotFound`]) is not a failure, and the logout is idempotent: a retry
-    /// finishes whatever the first attempt left. The `after_logout` hook fires only for a logout
-    /// that succeeded.
+    /// ([`AuthError::SessionNotFound`]) is not a failure, and the logout is idempotent. The
+    /// `after_logout` hook fires only for a logout that succeeded.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<(), AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
         // the record proves whose it is. An access token's claims cannot serve that purpose

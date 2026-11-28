@@ -308,7 +308,7 @@ impl PlatformAuthService {
     /// session and the grace pointer, and answers the first failure.
     /// A live session read is deleted only once the sign-in has ended: a refused family
     /// removal leaves it refreshing until a repeated logout succeeds. A session already rotated or
-    /// evicted is not a failure, so a retry finishes whatever the first attempt left.
+    /// evicted is not a failure.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<String, AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
         // the record proves whose it is. The admin id used to come from the route's
