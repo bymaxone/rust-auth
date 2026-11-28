@@ -2,10 +2,10 @@
 //!
 //! A logout attempt that fails a revocation write may already have deleted the refresh session, so
 //! the retry that completes the logout would find no record to say whose logout it was, and the
-//! `afterLogout` hook would be lost. Only a failing attempt that read its owner from the live session writes a
-//! marker; a retry that finds the session gone reads the owner from it, and the atomic removal of
-//! the marker is the claim that makes exactly one retry announce. The same helpers serve both
-//! planes; the store keys the marker by plane.
+//! `afterLogout` hook would be lost. Only a failing attempt that read its owner from the live
+//! session writes a marker; a retry that finds the session gone reads the owner from it, and the
+//! atomic removal of the marker is the claim that makes exactly one retry announce. The same
+//! helpers serve both planes; the store keys the marker by plane.
 //!
 //! The guarantee, as the shared contract states it:
 //!
