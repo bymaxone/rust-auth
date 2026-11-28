@@ -587,10 +587,10 @@ pub trait SessionStore: Send + Sync {
     /// tokens for `ttl_secs`. Returns each session hash it removed, `session_hash` among them.
     ///
     /// A call that fails must leave a retry able to finish. The default composes
-    /// [`SessionStore::revoke_session_access`], [`SessionStore::revoke_family`] and
-    /// [`SessionStore::revoke_session`], in that order: the entry is written while
-    /// `session_hash` is still a member of the index, so a refused write of it or of the family
-    /// removal is repeated by the next call. The built-in stores do all of it in one atomic step.
+    /// [`SessionStore::revoke_session_access`], [`SessionStore::revoke_family`] and, for a named
+    /// session the family removal did not name, [`SessionStore::revoke_session`], in that order:
+    /// each step that can fail leaves `session_hash` a member of the index, so the next call
+    /// repeats it. The built-in stores do all of it in one atomic step.
     ///
     /// # Errors
     ///
@@ -613,11 +613,13 @@ pub trait SessionStore: Send + Sync {
         let mut removed = self
             .revoke_family(kind, family_id, Some(subject_hash))
             .await?;
-        match self.revoke_session(kind, subject_hash, session_hash).await {
-            Ok(()) | Err(AuthError::SessionNotFound) => {}
-            Err(error) => return Err(error),
-        }
+        // Not asked for a session the family took: a refusal there would fail a call whose
+        // repetition no longer passes the ownership check.
         if !removed.iter().any(|hash| hash == session_hash) {
+            match self.revoke_session(kind, subject_hash, session_hash).await {
+                Ok(()) | Err(AuthError::SessionNotFound) => {}
+                Err(error) => return Err(error),
+            }
             removed.push(session_hash.to_owned());
         }
         Ok(removed)

@@ -202,7 +202,7 @@ impl AuthEngine {
     /// session's access tokens are refused from then on; when its record names no family, or cannot
     /// be decoded, there is no entry to write, so the account's token epoch advances before the
     /// session is removed. That reaches every device's access token, and the others re-mint one on
-    /// their next rotation. A call that fails leaves the session listed, to be revoked again.
+    /// their next rotation. A failed call can be repeated while the session is listed.
     ///
     /// # Errors
     ///

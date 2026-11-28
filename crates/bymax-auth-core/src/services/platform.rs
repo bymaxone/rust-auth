@@ -305,9 +305,9 @@ impl PlatformAuthService {
     /// # Errors
     ///
     /// Attempts the access-token blacklist, then ends the sign-in, then deletes the refresh
-    /// session and the grace pointer, and answers the first failure as [`AuthError::Internal`].
-    /// The refresh session is deleted only once the sign-in has ended: after a refused end it
-    /// stays, and still refreshes, until a repeated logout succeeds. A session already rotated or
+    /// session and the grace pointer, and answers the first failure.
+    /// A live session read is deleted only once the sign-in has ended: a refused family
+    /// removal leaves it refreshing until a repeated logout succeeds. A session already rotated or
     /// evicted is not a failure, so a retry finishes whatever the first attempt left.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<String, AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
@@ -331,8 +331,8 @@ impl PlatformAuthService {
             .end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
             .await;
         if let Some(session_hash) = hash {
-            // A refused end leaves the live session in place, so a retry can still read whose
-            // sign-in it has to end.
+            // Skipped on a refused end: a live session left in place tells a retry whose
+            // sign-in to end.
             if ended || !resolved.is_from_session() {
                 self.revoke_logout_session(session_hash, admin_id, &mut failure)
                     .await;

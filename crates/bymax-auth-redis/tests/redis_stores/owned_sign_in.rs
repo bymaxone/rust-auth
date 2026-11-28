@@ -140,7 +140,7 @@ async fn admin(url: &str, command: &str, args: &[&str]) -> bool {
         .is_ok()
 }
 
-/// Give the ACL user `app` write access to every key but those of the `refused` family.
+/// Give the ACL user `app` write access to each script key family but `refused`.
 async fn refuse_writes(url: &str, refused: &str) -> bool {
     let patterns: Vec<String> = ["rt", "sd", "fam", "sess", "rvs"]
         .iter()
@@ -221,7 +221,7 @@ async fn a_record_that_cannot_be_decoded_answers_with_the_decode_error_as_its_so
     );
 }
 
-/// Every key family an engine writes under, as the shared prefixes spell them.
+/// Key families the engine ACL names, as the shared prefixes spell them.
 const FAMILIES: [&str; 22] = [
     "rt", "rv", "rvs", "ep", "rp", "lp", "cf", "fam", "sess", "sd", "lf", "otp", "resend", "wst",
     "pw_reset", "pw_vtok", "ra", "us", "uev", "rcu", "wsv", "wmv",
@@ -363,4 +363,26 @@ async fn a_named_session_missing_from_its_family_set_is_removed_and_named_too() 
     assert!(removed.contains(&named), "{removed:?}");
     assert!(removed.contains(&sibling), "{removed:?}");
     assert!(!alive(&redis, plane, &named).await);
+}
+
+#[tokio::test]
+async fn a_single_revoke_refused_the_set_command_is_completed_by_repeating_it() {
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    assert!(refuse_engine_writes(redis.url(), &[]).await);
+    let Some(engine) = restricted_engine(redis.url()) else { unreachable!() };
+    let (user, _, [first, second]) = two_session_sign_in(&engine).await;
+    let hash = token_hash(&first);
+
+    assert!(admin(redis.url(), "ACL", &["SETUSER", "engine", "-set"]).await);
+    let outcome = engine.revoke_user_session("t1", &user, &hash).await;
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert!(redis.get(&format!("auth:rt:{hash}")).await.is_some());
+
+    assert!(admin(redis.url(), "ACL", &["SETUSER", "engine", "+set"]).await);
+    let retried = engine.revoke_user_session("t1", &user, &hash).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    assert!(!refreshes(&engine, &first).await);
+    assert!(!refreshes(&engine, &second).await);
 }

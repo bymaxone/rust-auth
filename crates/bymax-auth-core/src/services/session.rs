@@ -263,8 +263,8 @@ impl SessionService {
     /// is of the caller's sign-in. A hash that is not 64 lowercase hex is
     /// rejected as [`AuthError::SessionNotFound`] (callers cannot distinguish a bad format
     /// from an absent session, blocking format enumeration). A record naming a family is ended
-    /// by one ownership-checked store operation; a record naming none, or one that cannot be
-    /// decoded, advances the account's token epoch before the session is removed.
+    /// by one ownership-checked store operation; one naming none, or undecodable, is removed
+    /// without advancing the account's token epoch.
     ///
     /// # Errors
     ///

@@ -57,9 +57,9 @@ impl AuthEngine {
     /// # Errors
     ///
     /// Attempts the access-token blacklist, then ends the sign-in (its family and access entry),
-    /// then deletes the refresh session and the grace pointer, and answers the first failure as
-    /// [`AuthError::Internal`]. The refresh session is deleted only once the sign-in has ended:
-    /// after a refused end it stays, and still refreshes, until a repeated logout succeeds. A
+    /// then deletes the refresh session and the grace pointer, and answers the first failure.
+    /// A live session read is deleted only once the sign-in has ended: a refused family
+    /// removal leaves it refreshing until a repeated logout succeeds. A
     /// `204` is never answered unless every write succeeded. A session already rotated or evicted
     /// ([`AuthError::SessionNotFound`]) is not a failure, and the logout is idempotent: a retry
     /// finishes whatever the first attempt left. The `after_logout` hook fires only for a logout
@@ -82,8 +82,8 @@ impl AuthEngine {
             .end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
             .await;
         if let Some(session_hash) = &session_hash {
-            // A refused end leaves the live session in place, so a retry can still read whose
-            // sign-in it has to end.
+            // Skipped on a refused end: a live session left in place tells a retry whose
+            // sign-in to end.
             if ended || !resolved.is_from_session() {
                 self.revoke_logout_session(session_hash, resolved.owner.as_ref(), &mut failure)
                     .await;

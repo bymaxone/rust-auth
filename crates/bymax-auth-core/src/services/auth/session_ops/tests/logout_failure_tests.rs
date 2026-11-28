@@ -162,7 +162,7 @@ async fn a_session_lookup_that_fails_ends_the_logout_before_any_write() {
 
 #[tokio::test]
 async fn a_refused_family_removal_keeps_the_session_indexed_for_a_later_revoke_all() {
-    // A refused end of the sign-in leaves the credential and its index entry in place, so the
+    // A refused family removal leaves the credential and its index entry in place, so the
     // next sign-out-everywhere, which only reaches indexed credentials, still kills it once the
     // store is healthy again.
     let Some((h, auth)) = signed_in(None).await else { unreachable!() };

@@ -60,7 +60,7 @@ pub static REVOKE_FAMILY: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_family.lua")));
 
 /// `revoke_owned_sign_in` — end the whole sign-in of one owned session, access tokens included
-/// (section 12.5.2).
+/// (spec 12.5.3a).
 pub static REVOKE_OWNED_SIGN_IN: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_owned_sign_in.lua")));
 

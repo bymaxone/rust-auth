@@ -1,5 +1,5 @@
 //! The trait's own `revoke_owned_sign_in`, which a store that provides none runs: separate calls,
-//! ordered so that a call that fails still leaves a retry able to finish.
+//! ordered so that a refused step can be repeated.
 //!
 //! Layer: unit tests of the store contract over a store that overrides no part of it.
 
@@ -105,18 +105,33 @@ async fn a_refused_family_removal_keeps_the_named_session_for_the_repetition() {
     assert!(!alive(&inner, &sibling).await);
 }
 
+/// A store whose single-session removal is refused.
+fn refusing_removal(store: DamagedDetails) -> DamagedDetails {
+    store.failing_revokes_with(|| crate::services::internal_error("revoke refused"))
+}
+
 #[tokio::test]
-async fn a_refused_removal_of_the_named_session_fails_with_the_sign_in_already_ended() {
-    let (store, inner, named, sibling) = two_sessions(|store| {
-        store.failing_revokes_with(|| crate::services::internal_error("revoke refused"))
-    })
-    .await;
+async fn a_named_session_the_family_took_is_not_removed_a_second_time() {
+    let (store, inner, named, sibling) = two_sessions(refusing_removal).await;
     let outcome = end(&store, "u1", &named, FAMILY).await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(!alive(&inner, &named).await);
+    assert!(!alive(&inner, &sibling).await);
+    assert_eq!(inner.peek_session_access_ttl(KIND, FAMILY), Some(TTL));
+}
+
+#[tokio::test]
+async fn a_refused_removal_of_a_session_outside_the_family_is_completed_by_the_repetition() {
+    let (store, inner, named, _sibling) = two_sessions(refusing_removal).await;
+    let outcome = end(&store, "u1", &named, "another-family").await;
     assert!(
         matches!(outcome, Err(AuthError::Internal(_))),
         "{outcome:?}"
     );
+    assert!(alive(&inner, &named).await);
+
+    let store = DamagedDetails::new(inner.clone(), &[]);
+    let retried = end(&store, "u1", &named, "another-family").await;
+    assert!(retried.is_ok(), "{retried:?}");
     assert!(!alive(&inner, &named).await);
-    assert!(!alive(&inner, &sibling).await);
-    assert_eq!(inner.peek_session_access_ttl(KIND, FAMILY), Some(TTL));
 }

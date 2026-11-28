@@ -1,12 +1,12 @@
 -- revoke_owned_sign_in: end the whole sign-in of one owned session, access tokens included, in one
--- script (spec section 12.5.2).
+-- script (spec 12.5.3a).
 --
 -- One script, so no refusal can leave the named session gone and a sibling out of a retry's reach:
 -- a key ACL checks the declared KEYS before anything runs, and the named session leaves the
--- account's index last, so a call refused part-way still passes the ownership check when it is
--- repeated. Redis does not undo the writes of a script that stops part-way. The entry is written
--- after the removals: a server over its memory limit refuses a script whose first write adds data,
--- and then nothing of the sign-in would be removed.
+-- account's index last. Redis does not undo the writes of a script that stops part-way. The entry
+-- is written between the two removals: after one, because a server over its memory limit refuses a
+-- script whose first write adds data, and before the named record goes, because a repeated call
+-- reads the family from that record.
 --
 -- KEYS[1] = sess:{subjectHash}  the account's session-index SET (already namespaced)
 -- KEYS[2] = rt:{sessionHash}    the named refresh session
@@ -36,8 +36,8 @@ for _, hash in ipairs(family) do
     end
 end
 redis.call('DEL', KEYS[4])
+redis.call('SET', KEYS[5], '1', 'EX', ARGV[2])
 redis.call('DEL', KEYS[2])
 redis.call('DEL', KEYS[3])
-redis.call('SET', KEYS[5], '1', 'EX', ARGV[2])
 redis.call('SREM', KEYS[1], member)
 return family
