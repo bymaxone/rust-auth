@@ -510,6 +510,10 @@ pub trait SessionStore: Send + Sync {
     ) -> Result<RotateOutcome, AuthError>;
 
     /// Look up a live session by refresh-token hash, without rotating it.
+    ///
+    /// A stored record that cannot be decoded answers [`AuthError::Internal`] with the
+    /// `serde_json::Error` in its source chain, which lets a single revoke still remove the
+    /// session. Any other failure fails that revoke.
     async fn find_session(
         &self,
         kind: SessionKind,
@@ -577,6 +581,47 @@ pub trait SessionStore: Send + Sync {
         subject_hash: &str,
         session_hash: &str,
     ) -> Result<(), AuthError>;
+
+    /// Revoke one session of `subject_hash` together with its sign-in: ownership check, removal of
+    /// every session of the family `family_id` names, and the entry that refuses their access
+    /// tokens for `ttl_secs`. Returns each session hash it removed, `session_hash` among them.
+    ///
+    /// A call that fails must leave a retry able to finish. The default composes
+    /// [`SessionStore::revoke_session_access`], [`SessionStore::revoke_family`] and
+    /// [`SessionStore::revoke_session`], in that order: the entry is written while
+    /// `session_hash` is still a member of the index, so a refused write of it or of the family
+    /// removal is repeated by the next call. The built-in stores do all of it in one atomic step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::SessionNotFound`], writing nothing, when the hash is not a member of
+    /// `subject_hash`'s session index, or a store [`AuthError`].
+    async fn revoke_owned_sign_in(
+        &self,
+        kind: SessionKind,
+        subject_hash: &str,
+        session_hash: &str,
+        family_id: &str,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        let entries = self.list_session_entries(kind, subject_hash).await?;
+        if !entries.iter().any(|e| e.session_hash == session_hash) {
+            return Err(AuthError::SessionNotFound);
+        }
+        self.revoke_session_access(kind, family_id, ttl_secs)
+            .await?;
+        let mut removed = self
+            .revoke_family(kind, family_id, Some(subject_hash))
+            .await?;
+        match self.revoke_session(kind, subject_hash, session_hash).await {
+            Ok(()) | Err(AuthError::SessionNotFound) => {}
+            Err(error) => return Err(error),
+        }
+        if !removed.iter().any(|hash| hash == session_hash) {
+            removed.push(session_hash.to_owned());
+        }
+        Ok(removed)
+    }
 
     /// Record whom a failed logout attempt was ending, under the refresh token's hash
     /// (`lp:`/`plp:`), for `ttl_secs`.

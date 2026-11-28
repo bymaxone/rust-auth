@@ -22,6 +22,7 @@ pub(crate) mod mfa;
 #[cfg(feature = "oauth")]
 mod oauth;
 mod otp;
+mod owned_sign_in;
 mod rate_limit;
 mod session;
 mod session_listing;

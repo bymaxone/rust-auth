@@ -28,6 +28,8 @@ mod plane_tests;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
+mod reset_sessions_tests;
+#[cfg(test)]
 mod rotation_tests;
 #[cfg(test)]
 mod tests;

@@ -20,7 +20,7 @@ use bymax_auth_types::PlatformAuthResult;
 use crate::engine::AuthEngine;
 #[cfg(feature = "mfa")]
 use crate::services::mfa::{LoginResultMfa, MfaSetupResult};
-use crate::services::session::SessionInfo;
+use crate::services::session::{SessionInfo, WithoutFamily};
 use crate::services::{is_refresh_token_shape, now_unix_ceil};
 use crate::traits::WsTicketSnapshot;
 
@@ -199,8 +199,10 @@ impl AuthEngine {
     /// Revoke one of the caller's sessions by its full hash (`DELETE /auth/sessions/{id}`),
     /// ownership-checked. A malformed or unowned hash is [`AuthError::SessionNotFound`]
     /// (anti-IDOR; callers cannot distinguish a bad format from an absent session). The revoked
-    /// session's access tokens are refused from then on; when no family can be read from its
-    /// record there is no entry to write, so the account's token epoch advances instead.
+    /// session's access tokens are refused from then on; when its record names no family, or cannot
+    /// be decoded, there is no entry to write, so the account's token epoch advances before the
+    /// session is removed. That reaches every device's access token, and the others re-mint one on
+    /// their next rotation. A call that fails leaves the session listed, to be revoked again.
     ///
     /// # Errors
     ///
@@ -212,32 +214,14 @@ impl AuthEngine {
         user_id: &str,
         session_hash: &str,
     ) -> Result<(), AuthError> {
-        // The session's own access tokens are cut by name. Only a record that names no family
-        // leaves them nothing to be refused by.
-        if self
-            .sessions()
-            .end_owned_session(tenant_id, user_id, session_hash)
-            .await?
-        {
-            return Ok(());
-        }
-        // The account's epoch is then the only lever. It reaches every device's access token,
-        // and the others re-mint one on their next rotation; the revoked session cannot.
-        //
-        // Bumped AFTER the revoke: a failure above leaves the epoch untouched and the operation
-        // visibly incomplete, rather than signing every device out for a session that is still
-        // alive.
-        self.session_store()
-            .bump_epoch(
-                crate::traits::SessionKind::Dashboard,
-                &self.session_subject(
-                    crate::traits::SessionKind::Dashboard,
-                    Some(tenant_id),
-                    user_id,
-                ),
+        self.sessions()
+            .end_owned_session(
+                tenant_id,
+                user_id,
+                session_hash,
+                WithoutFamily::BumpEpochFirst,
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Revoke every session for the caller except the current one

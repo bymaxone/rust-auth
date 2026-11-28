@@ -9,27 +9,27 @@ use super::*;
 use crate::traits::SessionStore;
 use bymax_auth_types::AuthResult;
 
-const KIND: SessionKind = SessionKind::Dashboard;
+pub(super) const KIND: SessionKind = SessionKind::Dashboard;
 /// The default fifteen-minute access lifetime plus the sixty seconds the entry outlives it by.
-const ENTRY_TTL: u64 = 960;
+pub(super) const ENTRY_TTL: u64 = 960;
 
-fn refresh_hash(raw: &str) -> String {
+pub(super) fn refresh_hash(raw: &str) -> String {
     bymax_auth_jwt::RawRefreshToken::from_raw(raw.to_owned()).redis_hash()
 }
 
 /// The claims of a freshly issued access token.
-async fn claims_of(h: &Harness, access: &str) -> Option<DashboardClaims> {
+pub(super) async fn claims_of(h: &Harness, access: &str) -> Option<DashboardClaims> {
     h.engine.tokens().verify_access(access).await.ok()
 }
 
 /// A signed-in account and the session its access token names.
-async fn with_session() -> Option<(Harness, AuthResult, String)> {
+pub(super) async fn with_session() -> Option<(Harness, AuthResult, String)> {
     let (h, auth) = signed_in(None).await?;
     let sid = claims_of(&h, &auth.access_token).await?.sid?;
     Some((h, auth, sid))
 }
 
-fn entry(h: &Harness, sid: &str) -> Option<u64> {
+pub(super) fn entry(h: &Harness, sid: &str) -> Option<u64> {
     h.stores.peek_session_access_ttl(KIND, sid)
 }
 
@@ -163,7 +163,7 @@ async fn a_replay_whose_entry_cannot_be_written_raises_the_store_failure() {
 }
 
 /// The account's epoch, which a bump raises for every access token it holds.
-async fn epoch(h: &Harness, user_id: &str) -> u64 {
+pub(super) async fn epoch(h: &Harness, user_id: &str) -> u64 {
     let subject = h.engine.session_subject(KIND, Some("t1"), user_id);
     h.engine
         .session_store()
@@ -214,15 +214,15 @@ async fn revoking_a_session_whose_entry_cannot_be_written_fails() {
 }
 
 #[tokio::test]
-async fn revoking_a_session_whose_record_cannot_be_read_bumps_the_epoch_instead() {
+async fn revoking_a_session_whose_record_cannot_be_decoded_bumps_the_epoch_instead() {
     let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
     let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_session_lookups(1);
+    h.stores.fail_next_session_decodes(1);
     let revoked = h
         .engine
         .revoke_user_session("t1", &auth.user.id, &hash)
         .await;
-    assert!(revoked.is_ok());
+    assert!(revoked.is_ok(), "{revoked:?}");
     assert_eq!(h.stores.ended_session_count(), 0);
     assert_eq!(epoch(&h, &auth.user.id).await, 1);
 }
@@ -288,7 +288,7 @@ async fn a_ticket_is_not_redeemed_while_the_entry_cannot_be_read() {
 
 /// A sign-in holding two live sessions: one refresh token presented twice, the second time inside
 /// its grace window. Returns the two refresh tokens.
-async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)> {
+pub(super) async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)> {
     let tokens = h.engine.tokens();
     let rotated = tokens
         .reissue_tokens(&auth.refresh_token, "10.0.0.1", "agent/1.0")
@@ -301,7 +301,7 @@ async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)
     Some((rotated.refresh_token, recovered.refresh_token))
 }
 
-async fn refuses_refresh(h: &Harness, raw: &str) -> bool {
+pub(super) async fn refuses_refresh(h: &Harness, raw: &str) -> bool {
     let refreshed = h.engine.refresh(raw, "1.2.3.4", "agent").await;
     matches!(refreshed, Err(AuthError::RefreshTokenInvalid))
 }

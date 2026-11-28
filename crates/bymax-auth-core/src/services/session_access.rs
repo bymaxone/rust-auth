@@ -79,6 +79,32 @@ pub(crate) async fn end_sign_in(
     end_session_access(store, kind, sid, access_ttl).await
 }
 
+/// End the session `session_hash` of `owner_subject_hash` together with the sign-in `session_id`
+/// names, in the one step [`SessionStore::revoke_owned_sign_in`] defines.
+///
+/// # Errors
+///
+/// As [`SessionStore::revoke_owned_sign_in`].
+pub(crate) async fn end_owned_sign_in(
+    store: &dyn SessionStore,
+    kind: SessionKind,
+    owner_subject_hash: &str,
+    session_hash: &str,
+    session_id: &str,
+    access_ttl: Duration,
+) -> Result<(), AuthError> {
+    store
+        .revoke_owned_sign_in(
+            kind,
+            owner_subject_hash,
+            session_hash,
+            session_id,
+            entry_ttl_secs(access_ttl),
+        )
+        .await
+        .map(|_removed| ())
+}
+
 /// [`end_sign_in`] for the sign-in a logout resolved. A logout with no owner, or whose owner names
 /// no family, writes nothing.
 ///

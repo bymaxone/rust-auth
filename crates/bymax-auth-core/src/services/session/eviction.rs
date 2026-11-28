@@ -62,13 +62,13 @@ impl SessionService {
     /// the operation that scheduled it. One a concurrent logout already removed counts as gone.
     async fn evict_one(&self, subject: &str, victim: &str, removed: &mut Vec<String>) {
         match self.end_session(subject, victim, removed).await {
-            Ok(_) => {}
+            Ok(()) => {}
             Err(AuthError::SessionNotFound) => removed.push(victim.to_owned()),
             Err(error) => {
                 // Swallowed, but visible: a store that keeps refusing the eviction is a cap that
                 // is not being enforced, which reads as "no error" on every response.
                 let cause = crate::services::failure_cause(&error);
-                tracing::warn!(
+                tracing::error!(
                     event = "RUST_AUTH_SESSION_EVICTION_FAILED",
                     cause,
                     "sessions: eviction of an over-cap session failed"

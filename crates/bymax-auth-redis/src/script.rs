@@ -59,6 +59,11 @@ pub static INVALIDATE_USER_SESSIONS: LazyLock<LuaScript> =
 pub static REVOKE_FAMILY: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_family.lua")));
 
+/// `revoke_owned_sign_in` — end the whole sign-in of one owned session, access tokens included
+/// (section 12.5.2).
+pub static REVOKE_OWNED_SIGN_IN: LazyLock<LuaScript> =
+    LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_owned_sign_in.lua")));
+
 /// `brute_force_incr` — fixed-window failure counter (section 12.5.3).
 pub static BRUTE_FORCE_INCR: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/brute_force_incr.lua")));

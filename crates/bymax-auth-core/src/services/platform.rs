@@ -304,10 +304,11 @@ impl PlatformAuthService {
     ///
     /// # Errors
     ///
-    /// Attempts every revocation write whatever an earlier one did, then answers the first
-    /// failure as [`AuthError::Internal`]: a success is answered only when the access token, the
-    /// refresh session and the grace pointer are all gone. A session already rotated or evicted
-    /// is not a failure, so a retry finishes whatever the first attempt left.
+    /// Attempts the access-token blacklist, then ends the sign-in, then deletes the refresh
+    /// session and the grace pointer, and answers the first failure as [`AuthError::Internal`].
+    /// The refresh session is deleted only once the sign-in has ended: after a refused end it
+    /// stays, and still refreshes, until a repeated logout succeeds. A session already rotated or
+    /// evicted is not a failure, so a retry finishes whatever the first attempt left.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<String, AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
         // the record proves whose it is. The admin id used to come from the route's
@@ -326,12 +327,19 @@ impl PlatformAuthService {
 
         self.blacklist_logout_access_token(access_token, &mut failure)
             .await;
-        if is_refresh_token_shape(raw_refresh) {
-            self.revoke_logout_session(raw_refresh, admin_id, &mut failure)
+        let ended = self
+            .end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
+            .await;
+        if let Some(session_hash) = hash {
+            // A refused end leaves the live session in place, so a retry can still read whose
+            // sign-in it has to end.
+            if ended || !resolved.is_from_session() {
+                self.revoke_logout_session(session_hash, admin_id, &mut failure)
+                    .await;
+            }
+            self.delete_logout_grace_pointer(session_hash, &mut failure)
                 .await;
         }
-        self.end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
-            .await;
         if let Some(error) = failure {
             let ttl = marker_ttl_secs(self.tokens.access_ttl());
             remember_failed_attempt(store, SessionKind::Platform, hash, &resolved, ttl).await;
@@ -355,17 +363,19 @@ impl PlatformAuthService {
     }
 
     /// End the rest of the sign-in `owner` names: every platform refresh session of its family,
-    /// then its access tokens.
+    /// then its access tokens. Answers whether both were done.
     async fn end_logout_sign_in(
         &self,
         owner: Option<&LogoutOwner>,
         failure: &mut Option<AuthError>,
-    ) {
+    ) -> bool {
         let subject = self.session_subject(owner.map_or("", |owner| owner.user_id.as_str()));
         let store = self.session_store.as_ref();
         let ttl = self.tokens.access_ttl();
         let ended = end_logout_access(store, SessionKind::Platform, owner, &subject, ttl).await;
+        let done = ended.is_ok();
         note_logout_failure(failure, "logout: session access revocation failed", ended);
+        done
     }
 
     /// The admin the live platform refresh session names, or `None` when the session is gone.
@@ -417,25 +427,21 @@ impl PlatformAuthService {
         }
     }
 
-    /// Delete BOTH the primary and the grace refresh keys for the presented token, against the
-    /// PLATFORM keyspace. The ownership-checked revoke deletes the primary `prt:`/`psd:` keys and
-    /// the `psess:` membership in one atomic step; the grace-pointer delete then removes any
-    /// `prp:` recovery pointer keyed by this same hash, so a token logged out within its grace
-    /// window cannot still rotate into a fresh session. Both are attempted whatever the other
-    /// did; `SessionNotFound` (already rotated or evicted) is not recorded.
+    /// Delete the platform refresh session of the presented token: the ownership-checked revoke
+    /// removes the `prt:`/`psd:` keys and the `psess:` membership in one atomic step.
+    /// `SessionNotFound` (already ended, rotated or evicted) is not recorded.
     async fn revoke_logout_session(
         &self,
-        raw_refresh: &str,
+        session_hash: &str,
         admin_id: &str,
         failure: &mut Option<AuthError>,
     ) {
-        let session_hash = RawRefreshToken::from_raw(raw_refresh.to_owned()).redis_hash();
         let revoked = self
             .session_store
             .revoke_session(
                 SessionKind::Platform,
                 &self.session_subject(admin_id),
-                &session_hash,
+                session_hash,
             )
             .await;
         let revoked = match revoked {
@@ -443,9 +449,18 @@ impl PlatformAuthService {
             other => other,
         };
         note_logout_failure(failure, "logout: session cleanup failed", revoked);
+    }
+
+    /// Delete the rotation grace pointer of the presented token, if one exists, so a token logged
+    /// out within its grace window cannot still rotate into a fresh session.
+    async fn delete_logout_grace_pointer(
+        &self,
+        session_hash: &str,
+        failure: &mut Option<AuthError>,
+    ) {
         let grace = self
             .session_store
-            .delete_grace_pointer(SessionKind::Platform, &session_hash)
+            .delete_grace_pointer(SessionKind::Platform, session_hash)
             .await;
         note_logout_failure(failure, "logout: grace pointer cleanup failed", grace);
     }

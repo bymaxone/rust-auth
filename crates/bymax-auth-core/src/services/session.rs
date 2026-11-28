@@ -31,6 +31,8 @@ use crate::traits::{
 /// while staying within 45 chars.
 pub(crate) const MAX_IP_LENGTH: usize = 45;
 
+pub(crate) use revoke::WithoutFamily;
+
 /// One session's display-safe projection, returned to the user by [`SessionService::list_sessions`].
 /// The `id` is the first eight hex chars of the session hash — a short display id — and
 /// `is_current` flags the caller's own session.
@@ -260,8 +262,9 @@ impl SessionService {
     /// sessions of its family and their access tokens, the caller's own when the revoked session
     /// is of the caller's sign-in. A hash that is not 64 lowercase hex is
     /// rejected as [`AuthError::SessionNotFound`] (callers cannot distinguish a bad format
-    /// from an absent session, blocking format enumeration), and the store's atomic
-    /// membership-then-delete closes the TOCTOU between the ownership check and the delete.
+    /// from an absent session, blocking format enumeration). A record naming a family is ended
+    /// by one ownership-checked store operation; a record naming none, or one that cannot be
+    /// decoded, advances the account's token epoch before the session is removed.
     ///
     /// # Errors
     ///
@@ -273,32 +276,11 @@ impl SessionService {
         user_id: &str,
         session_hash: &str,
     ) -> Result<(), AuthError> {
-        self.end_owned_session(tenant_id, user_id, session_hash)
-            .await
-            .map(|_named| ())
-    }
-
-    /// [`Self::revoke_session`], answering whether the session's record named a family, and so
-    /// whether its access tokens were cut by name.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::revoke_session`].
-    pub(crate) async fn end_owned_session(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-        session_hash: &str,
-    ) -> Result<bool, AuthError> {
-        if !is_session_hash(session_hash) {
-            return Err(AuthError::SessionNotFound);
-        }
-        let subject = self.subject(Some(tenant_id), user_id);
-        self.end_session(&subject, session_hash, &mut Vec::new())
+        self.end_owned_session(tenant_id, user_id, session_hash, WithoutFamily::Remove)
             .await
     }
 
-    /// Remove one session of `subject`, ownership-checked, and then the rest of its sign-in,
+    /// Evict one session of `subject`, ownership-checked, and then the rest of its sign-in,
     /// access tokens included. The family is read first, from the record the removal deletes, and
     /// used only once the removal has shown the session to be the subject's. A record naming no
     /// family ends alone. Every hash this removes is appended to `removed`, also when a later
@@ -308,14 +290,14 @@ impl SessionService {
         subject: &str,
         session_hash: &str,
         removed: &mut Vec<String>,
-    ) -> Result<bool, AuthError> {
+    ) -> Result<(), AuthError> {
         let family = self.family_of(session_hash).await;
         self.store
             .revoke_session(SessionKind::Dashboard, subject, session_hash)
             .await?;
         removed.push(session_hash.to_owned());
         let Some(family) = family else {
-            return Ok(false);
+            return Ok(());
         };
         let store = self.store.as_ref();
         end_sign_in(
@@ -326,8 +308,7 @@ impl SessionService {
             self.access_ttl,
             removed,
         )
-        .await?;
-        Ok(true)
+        .await
     }
 
     /// The family a session's record names, in the form a token's `sid` carries. A record that
@@ -673,6 +654,7 @@ fn detect_os(ua: &str) -> &'static str {
 }
 
 mod eviction;
+mod revoke;
 
 #[cfg(test)]
 mod tests {
@@ -681,6 +663,7 @@ mod tests {
     const TEST_IDENTIFIER_KEY: [u8; 64] = [9u8; 64];
 
     mod damaged_detail_tests;
+    mod default_revoke_tests;
     mod eviction_failure_tests;
     mod eviction_sign_in_tests;
     mod listing_failure_tests;
@@ -2256,7 +2239,7 @@ mod tests {
         );
         drop(guard);
         assert!(events.contains_at(
-            tracing::Level::WARN,
+            tracing::Level::ERROR,
             "sessions: eviction of an over-cap session failed"
         ));
         assert!(events.contains("RUST_AUTH_SESSION_EVICTION_FAILED"));

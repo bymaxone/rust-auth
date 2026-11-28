@@ -36,7 +36,7 @@ use bymax_auth_crypto::mac::sha256;
 /// does. Both repositories are meant to carry identical contract bytes and the same digest; a
 /// copy that differs from nest-auth's is a divergence to close, not a state to keep.
 const WIRE_CONTRACT_SHA256: &str =
-    "8fb0679d00fe2bd9cfeb6bae69edec4d44e8d87df75621f5eaef2a5f60b2bd22";
+    "ccc043b1d03e7e4b8e68d5af4b08c34085ca35cc9d02a00160f74c2534c15a91";
 
 /// The contract, as it sits in the working tree.
 ///

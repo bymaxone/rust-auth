@@ -39,6 +39,11 @@ impl ResolvedOwner {
             from_marker: false,
         }
     }
+
+    /// Whether the owner was read from the live session, whose record a retry would then need.
+    pub(crate) fn is_from_session(&self) -> bool {
+        !self.from_marker && self.owner.is_some()
+    }
 }
 
 /// How long a marker is kept: the access-token lifetime rounded up to whole seconds, and never

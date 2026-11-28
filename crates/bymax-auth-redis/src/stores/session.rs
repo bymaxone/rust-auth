@@ -71,7 +71,7 @@ pub(super) struct KindPrefixes {
     pub(super) rt: Prefix,
     pub(super) rp: Prefix,
     cf: Prefix,
-    fam: Prefix,
+    pub(super) fam: Prefix,
     pub(super) sess: Prefix,
     pub(super) sd: Prefix,
 }
@@ -135,7 +135,7 @@ pub(super) fn kind_prefixes(kind: SessionKind) -> KindPrefixes {
 }
 
 /// The prefix of the entry that ends the access tokens of one session, by plane.
-fn session_revocation_prefix(kind: SessionKind) -> Prefix {
+pub(super) fn session_revocation_prefix(kind: SessionKind) -> Prefix {
     match kind {
         SessionKind::Dashboard => Prefix::Rvs,
         SessionKind::Platform => Prefix::Prvs,
@@ -989,6 +989,19 @@ impl SessionStore for RedisStores {
         self.revoke_family_inner(kind, family_id, owner_subject_hash)
             .await
             .map_err(AuthError::from)
+    }
+
+    async fn revoke_owned_sign_in(
+        &self,
+        kind: SessionKind,
+        subject_hash: &str,
+        session_hash: &str,
+        family_id: &str,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        self.revoke_owned_sign_in_inner(kind, subject_hash, session_hash, family_id, ttl_secs)
+            .await?
+            .ok_or(AuthError::SessionNotFound)
     }
 
     async fn blacklist_access(
