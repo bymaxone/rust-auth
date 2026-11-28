@@ -552,7 +552,7 @@ impl AuthEngine {
     /// # Errors
     ///
     /// Returns [`AuthError::PlatformAuthRequired`] when the platform domain is not enabled, and
-    /// [`AuthError::Internal`] when the session lookup or a revocation write fails.
+    /// a store [`AuthError`] when the session lookup or a revocation write fails.
     #[cfg(feature = "platform")]
     pub async fn platform_logout(
         &self,
