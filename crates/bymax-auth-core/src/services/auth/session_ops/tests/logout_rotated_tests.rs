@@ -151,3 +151,25 @@ async fn with_the_entry_and_the_marker_refused_nothing_of_the_sign_in_is_removed
     assert!(refuses_refresh(&h, &next).await);
     assert_eq!(entry(&h, &sid), Some(ENTRY_TTL));
 }
+
+#[tokio::test]
+async fn a_rotation_after_a_refused_logout_mints_no_working_access_token() {
+    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+    h.stores.fail_next_family_removals(1);
+    let first = h
+        .engine
+        .logout(&auth.access_token, &auth.refresh_token)
+        .await;
+    assert!(first.is_err());
+
+    let Ok(next) = h
+        .engine
+        .tokens()
+        .reissue_tokens(&auth.refresh_token, "10.0.0.1", "agent/1.0")
+        .await
+    else {
+        unreachable!()
+    };
+    let checked = h.engine.tokens().verify_access(&next.access_token).await;
+    assert!(matches!(checked, Err(AuthError::TokenRevoked)));
+}
