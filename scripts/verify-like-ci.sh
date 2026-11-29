@@ -99,26 +99,15 @@ gate_coverage() {
 
 # ── feature matrix (ci.yml: feature-matrix) ───────────────────────────────────
 
-# Two halves, exactly as the job splits them: the hasher-gated crates carry a compile_error!
-# that rules out isolated non-hasher features, so they are checked against valid combinations
-# and excluded from --each-feature.
+# The runs are the job's own script, scripts/feature-matrix.sh.
 # `RUSTFLAGS=-D warnings` is not decoration: the CI runner sets it job-wide (via
 # `setup-rust-toolchain`), so a warning there is a red job. Without it this gate is strictly
 # weaker than the one it claims to reproduce — a function used only under one feature is dead
 # code in the builds that omit it, which is a warning locally and a failure in CI. That exact
 # shape shipped a green local run into two red jobs.
 gate_hack() {
-  local features
   export RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
-  for features in scrypt argon2 'scrypt,argon2' 'scrypt,mfa' 'argon2,mfa' 'scrypt,argon2,mfa'; do
-    echo "checking bymax-auth-crypto --features $features"
-    cargo check -p bymax-auth-crypto --no-default-features --features "$features" --locked || return 1
-  done
-  for features in scrypt argon2 'scrypt,argon2' full; do
-    echo "checking bymax-auth --features $features"
-    cargo check -p bymax-auth --no-default-features --features "$features" --locked || return 1
-  done
-  cargo hack check --workspace --exclude bymax-auth-crypto --exclude bymax-auth --each-feature --locked
+  bash scripts/feature-matrix.sh
 }
 
 # ── wasm target (ci.yml: wasm binding build / wasm-pack) ──────────────────────

@@ -80,11 +80,9 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Feature matrix — each feature is verified in isolation to catch accidental
-  # cross-feature dependencies or features that only compile when combined.
-  # bymax-auth-crypto and the bymax-auth facade both mandate at least one hasher
-  # (scrypt or argon2) via compile_error!, so they cannot be run feature-by-feature
-  # (an isolated non-hasher feature would fail the guard); they are checked
-  # separately with valid combinations, and the rest use cargo-hack --each-feature.
+  # cross-feature dependencies or features that only compile when combined. The runs,
+  # and why they are shaped as they are, live in scripts/feature-matrix.sh, which
+  # scripts/verify-like-ci.sh runs too.
   # ─────────────────────────────────────────────────────────────────────────────
   feature-matrix:
     name: feature matrix (cargo-hack)
@@ -99,24 +97,8 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-hack
-      - name: Hasher-gated crates — valid combinations
-        run: |
-          for features in scrypt argon2 'scrypt,argon2' 'scrypt,mfa' 'argon2,mfa' 'scrypt,argon2,mfa'; do
-            echo "checking bymax-auth-crypto --features $features"
-            cargo check -p bymax-auth-crypto --no-default-features --features "$features" --locked
-          done
-          for features in scrypt argon2 'scrypt,argon2' full; do
-            echo "checking bymax-auth --features $features"
-            cargo check -p bymax-auth --no-default-features --features "$features" --locked
-          done
       - name: Workspace feature matrix (each feature in isolation)
-        run: |
-          cargo hack check \
-            --workspace \
-            --exclude bymax-auth-crypto \
-            --exclude bymax-auth \
-            --each-feature \
-            --locked
+        run: bash scripts/feature-matrix.sh
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Container-backed tests. A test that returns early because Docker is missing passes while
