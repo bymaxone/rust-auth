@@ -256,7 +256,7 @@ function isRefreshSkipped(
   url: string,
   skipSuffixes: readonly string[],
 ): boolean {
-  const pathPart = url.split("?")[0]?.split("#")[0] ?? url;
+  const pathPart = url.replace(/[?#].*$/s, "");
   return skipSuffixes.some((suffix) => pathPart.endsWith(suffix));
 }
 
@@ -410,14 +410,13 @@ function jsonPost(payload: unknown): RequestInit {
   return { method: "POST", body: JSON.stringify(payload) };
 }
 
+/** One of the generated default route paths, all under `/auth/`. */
+type AuthRoute = (typeof AUTH_ROUTES)[keyof typeof AUTH_ROUTES];
+
 /** Rebase a default `/auth/...` route path onto a custom mount prefix. */
-function rebaseRoute(routePath: string, routePrefix: string): string {
-  const from = `/${AUTH_ROUTE_PREFIX}`;
-  if (routePrefix === AUTH_ROUTE_PREFIX) return routePath;
-  const to = `/${trimSlashes(routePrefix)}`;
-  return routePath.startsWith(`${from}/`) || routePath === from
-    ? `${to}${routePath.slice(from.length)}`
-    : routePath;
+function rebaseRoute(routePath: AuthRoute, routePrefix: string): string {
+  const defaultMount = `/${AUTH_ROUTE_PREFIX}`;
+  return `/${trimSlashes(routePrefix)}${routePath.slice(defaultMount.length)}`;
 }
 
 /** Throw an {@link AuthClientError} for a non-2xx response; otherwise return it unchanged. */
