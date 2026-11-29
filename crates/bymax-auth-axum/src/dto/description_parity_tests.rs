@@ -9,10 +9,10 @@
 //! an entry.
 //!
 //! The probe and the source inventory see only what the artefact's input and the `serde`
-//! attributes show. `behaviour` reads every request property with a corpus instead. Known limit:
+//! attributes show. `behaviour_tests` reads every request property with a corpus instead. Known limit:
 //! a transform that is the identity on every corpus value is not seen.
 
-mod behaviour;
+mod behaviour_tests;
 
 use std::collections::BTreeSet;
 
