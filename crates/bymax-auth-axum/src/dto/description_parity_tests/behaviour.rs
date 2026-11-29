@@ -3,11 +3,10 @@
 //!
 //! Each property of each request type is deserialized with a corpus of values. A property that
 //! `openapi-request-descriptions.json` describes must read as the trimmed and lowercased address;
-//! every other property must read exactly as it arrived. A transform is caught however it is
-//! written: an attribute, a changed normaliser or a hand-written `Deserialize`.
+//! every other property must read exactly as it arrived.
 //!
 //! The property names come from each type's own `Deserialize`, and the types are checked against
-//! the crate's sources, so neither can fall behind the code.
+//! the crate's sources.
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
