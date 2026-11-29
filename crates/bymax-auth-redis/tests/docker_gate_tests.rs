@@ -33,7 +33,11 @@ fn an_optional_runtime_that_does_not_answer_skips() {
 /// pointing at a daemon that does not exist.
 #[tokio::test]
 async fn a_container_start_is_judged_by_the_gate() {
-    let started = Redis::default().with_tag("8").start().await;
+    let started = Redis::default()
+        .with_tag("8")
+        .with_label("one.bymax.test-container", "rust-auth")
+        .start()
+        .await;
     if let Err(error) = started {
         let skipped: Option<u8> = docker_gate::docker_unavailable("redis:8", error);
         assert!(skipped.is_none());
