@@ -15,7 +15,12 @@ mod published_address;
 
 /// Start a `redis:8` container, or `None` when Docker is not available.
 async fn try_start() -> Option<ContainerAsync<Redis>> {
-    match Redis::default().with_tag("8").start().await {
+    match Redis::default()
+        .with_tag("8")
+        .with_label("one.bymax.test-container", "rust-auth")
+        .start()
+        .await
+    {
         Ok(container) => Some(container),
         Err(error) => docker_gate::docker_unavailable("redis:8", error),
     }
