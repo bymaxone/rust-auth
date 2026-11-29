@@ -18,7 +18,7 @@ description = "Cryptographic primitives for bymax-auth: password hashing, consta
 # (`multiple-versions = "deny"`) rejects. `tests/known_answers.rs` holds the vectors that
 # must pass unchanged across the move.
 hmac = "0.12"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2.6"
 rand = "0.8"
 # `getrandom` is pinned to the major that `rand_core 0.6` (pulled by `password-hash
