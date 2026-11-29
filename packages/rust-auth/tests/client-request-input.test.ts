@@ -1,3 +1,6 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthFetch } from "../src/client/index";
@@ -45,6 +48,20 @@ function at(sent: Sent[], index = 0): Sent {
   if (entry === undefined)
     throw new Error(`expected a request at index ${index}`);
   return entry;
+}
+
+setFlagsFromString("--expose-gc");
+const collectGarbage: () => void = runInNewContext("gc");
+
+/**
+ * Collect whatever nothing holds. Node links a clone's signal to the original only weakly, so an
+ * abort that travels through a discarded clone is lost, and only after a collection.
+ */
+async function collectUnreferenced(): Promise<void> {
+  for (let pass = 0; pass < 5; pass += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collectGarbage();
+  }
 }
 
 /** The byte list `stubNetwork` records for a body. */
@@ -113,19 +130,23 @@ describe("createAuthFetch — a Request input", () => {
     expect(at(sent, 1).request.method).toBe("PUT");
   });
 
-  // The Request's own signal still aborts, with the timeout on or off.
+  // The caller still holds the Request, so its abort must arrive, with the timeout on or off.
   it.each([30_000, 0])(
     "honors the Request's abort signal with timeout %i",
     async (timeout) => {
-      const { sent } = stubNetwork();
+      const { sent } = stubNetwork(401);
       const controller = new AbortController();
+      const input = new Request(URL_, { signal: controller.signal });
 
-      await createAuthFetch({ timeout })(
-        new Request(URL_, { signal: controller.signal }),
-      );
+      await createAuthFetch({ timeout })(input);
+      await collectUnreferenced();
       controller.abort();
 
-      expect(at(sent).request.signal.aborted).toBe(true);
+      expect(input.signal.aborted).toBe(true);
+      expect(sent.map((entry) => entry.request.signal.aborted)).toEqual([
+        true,
+        true,
+      ]);
     },
   );
 

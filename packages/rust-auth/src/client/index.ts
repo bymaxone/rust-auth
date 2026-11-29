@@ -89,7 +89,8 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
   const baseUrl = config.baseUrl ?? "";
   const refreshEndpoint = config.refreshEndpoint ?? DEFAULT_REFRESH_ENDPOINT;
   const credentials = config.credentials ?? "include";
-  const defaultHeaders = config.defaultHeaders ?? { ...DEFAULT_HEADERS };
+  const configuredHeaders = config.defaultHeaders;
+  const defaultHeaders = configuredHeaders ?? { ...DEFAULT_HEADERS };
   const timeout = config.timeout ?? DEFAULT_TIMEOUT_MS;
   const skipSuffixes = buildAuthRefreshSkipSuffixes(config.routePrefix);
   const onSessionExpired = config.onSessionExpired;
@@ -106,7 +107,7 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
       request,
       init,
       credentials,
-      config.defaultHeaders ?? builtInHeaders(request, init?.body),
+      configuredHeaders ?? builtInHeaders(request, init?.body),
     );
     // Each send takes its own clone: a Request's body can be read once, and a retry needs it.
     const send = (): Promise<Response> =>
@@ -195,7 +196,11 @@ function builtInHeaders(
   return takesJson ? { ...DEFAULT_HEADERS } : {};
 }
 
-/** Layer the headers (defaults, then the `Request`, then `init`) and set the credentials mode. */
+/**
+ * Layer the headers (defaults, then the `Request`, then `init`), and set the credentials mode and
+ * the signal. The `Request`'s own signal goes into the init because what is sent is a clone, and
+ * Node holds a clone's link to that signal only weakly: after a collection an abort is lost.
+ */
 function mergeInit(
   request: Request | undefined,
   init: RequestInit | undefined,
@@ -208,7 +213,12 @@ function mergeInit(
   };
   request?.headers.forEach(override);
   new Headers(init?.headers).forEach(override);
-  return { ...init, credentials: init?.credentials ?? credentials, headers };
+  return {
+    ...init,
+    credentials: init?.credentials ?? credentials,
+    headers,
+    signal: init?.signal === undefined ? request?.signal : init.signal,
+  };
 }
 
 /** Run a `fetch` bounded by an abort timeout; `timeout <= 0` disables the bound. */
@@ -224,12 +234,7 @@ async function fetchWithTimeout(
   const timer = setTimeout(() => {
     controller.abort();
   }, timeout);
-  // A signal in the init replaces a Request's own, so the Request's has to be carried into it.
-  const own = target instanceof Request ? target.signal : undefined;
-  const signal = combineSignals(
-    init.signal === undefined ? own : init.signal,
-    controller.signal,
-  );
+  const signal = combineSignals(init.signal, controller.signal);
   try {
     return await fetch(target, { ...init, signal });
   } finally {
