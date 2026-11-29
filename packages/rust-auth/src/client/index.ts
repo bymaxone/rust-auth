@@ -127,7 +127,8 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
       return response;
     }
     if (init?.body instanceof ReadableStream) return response;
-    return send();
+    // Awaited so the Request stays held: the caller's abort reaches the retry through it.
+    return await send();
   };
 }
 

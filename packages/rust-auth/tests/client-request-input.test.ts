@@ -20,7 +20,7 @@ interface Sent {
 }
 
 /** A `fetch` double answering `statuses` in order (then 200); the refresh call is a 200. */
-function stubNetwork(...statuses: number[]) {
+function stubNetwork(...statuses: (number | Promise<number>)[]) {
   const sent: Sent[] = [];
   const refreshes: string[] = [];
   vi.stubGlobal(
@@ -36,7 +36,9 @@ function stubNetwork(...statuses: number[]) {
       ).join(",");
       sent.push({ request, body });
       await request.arrayBuffer();
-      return new Response("{}", { status: statuses[sent.length - 1] ?? 200 });
+      return new Response("{}", {
+        status: await (statuses[sent.length - 1] ?? 200),
+      });
     },
   );
   return { sent, refreshes };
@@ -147,6 +149,30 @@ describe("createAuthFetch — a Request input", () => {
         true,
         true,
       ]);
+    },
+  );
+
+  // The caller may keep only the controller, so the wrapper has to hold the Request while it retries.
+  it.each([30_000, 0])(
+    "aborts the retry of a Request only it holds, timeout %i",
+    async (timeout) => {
+      let answer: (status: number) => void = () => {};
+      const held = new Promise<number>((resolve) => {
+        answer = resolve;
+      });
+      const { sent } = stubNetwork(401, held);
+      const controller = new AbortController();
+
+      const pending = createAuthFetch({ timeout })(
+        new Request(URL_, { signal: controller.signal }),
+      );
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await collectUnreferenced();
+      controller.abort();
+
+      expect(at(sent, 1).request.signal.aborted).toBe(true);
+      answer(200);
+      await pending;
     },
   );
 
