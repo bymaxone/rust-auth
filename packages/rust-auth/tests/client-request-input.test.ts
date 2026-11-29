@@ -229,6 +229,41 @@ describe("createAuthFetch — a Request input", () => {
   });
 });
 
+describe("createAuthFetch — an init.body replacing the Request's", () => {
+  // The platform never reads the replaced body, so a spent or locked one must not matter.
+  it.each([
+    ["consumed", async (input: Request) => void (await input.text())],
+    ["locked", async (input: Request) => void input.body?.getReader()],
+  ])("sends and retries when the Request body is %s", async (_name, spend) => {
+    const { sent } = stubNetwork(401);
+    const input = new Request(URL_, { method: "POST", body: "old" });
+    await spend(input);
+
+    const response = await createAuthFetch()(input, { body: "new" });
+
+    expect(response.status).toBe(200);
+    expect(sent.map((entry) => entry.body)).toEqual([
+      bytes("new"),
+      bytes("new"),
+    ]);
+  });
+
+  // A `null` body replaces nothing, so the Request's body goes out on both sends.
+  it("keeps the Request body when init.body is null", async () => {
+    const { sent } = stubNetwork(401);
+
+    await createAuthFetch()(
+      new Request(URL_, { method: "POST", body: "old" }),
+      { body: null },
+    );
+
+    expect(sent.map((entry) => entry.body)).toEqual([
+      bytes("old"),
+      bytes("old"),
+    ]);
+  });
+});
+
 describe("createAuthFetch — the JSON content type default", () => {
   // The default labels a string body, and a request with no body keeps carrying it.
   it.each([

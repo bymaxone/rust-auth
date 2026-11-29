@@ -109,9 +109,12 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
       credentials,
       configuredHeaders ?? builtInHeaders(request, init?.body),
     );
-    // Each send takes its own clone: a Request's body can be read once, and a retry needs it.
+    // A Request's body can be read once, so each send takes a clone. An `init.body` replaces it
+    // unread, and cloning would then reject a Request whose body is already consumed or locked.
+    const target = (): Request | string | undefined =>
+      init?.body == null ? request?.clone() : request;
     const send = (): Promise<Response> =>
-      fetchWithTimeout(request?.clone() ?? resolvedUrl, mergedInit, timeout);
+      fetchWithTimeout(target() ?? resolvedUrl, mergedInit, timeout);
 
     const response = await send();
     if (
