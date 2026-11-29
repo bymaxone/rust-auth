@@ -91,13 +91,12 @@ jobs:
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish
-        # `--no-verify`: the `verify` job above already packaged and rebuilt every
-        # crate from its tarball. Repeating it here would cost the same minutes to
-        # learn the same thing, and this job's window is the 30 minutes the token
-        # lives.
+        # Cargo rebuilds each crate from its tarball before uploading it, so what is
+        # verified is what this job uploads. That build runs inside the 30 minutes the
+        # token lives.
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --workspace --no-verify
+        run: cargo publish --workspace
 
   npm:
     name: Publish @bymax-one/rust-auth to npm
