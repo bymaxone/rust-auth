@@ -15,6 +15,10 @@ updates:
     ignore:
       - dependency-name: "zeroize"
         versions: ["= 1.9.2"]
+      # A new minor of a 0.x crate is semver-breaking, so sha2 0.11 is a dependency migration,
+      # and those are taken in 2.0. Other release lines are still proposed.
+      - dependency-name: "sha2"
+        versions: [">= 0.11.0, < 0.12.0"]
 
   # The example workspace has its own committed Cargo.lock, separate from the root one.
   - package-ecosystem: cargo
