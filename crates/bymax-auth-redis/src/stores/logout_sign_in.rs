@@ -1,5 +1,5 @@
-//! The two store steps a logout takes when no live session names its sign-in: reading the family a
-//! consumed token belonged to, and deleting a presented token's keys by hash alone.
+//! Reading the family a consumed token belonged to, and deleting a presented token's keys by hash
+//! alone.
 //!
 //! Layer: Redis adapter of the session store.
 

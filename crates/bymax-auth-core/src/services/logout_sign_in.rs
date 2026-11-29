@@ -84,8 +84,7 @@ impl SignIn {
         sign_in
     }
 
-    /// Record the owner for a retry, before anything is removed. Answers whether a record that
-    /// was due was refused.
+    /// Record the owner for a retry. Answers whether a record that was due was refused.
     pub(crate) async fn remember(
         &self,
         store: &dyn SessionStore,

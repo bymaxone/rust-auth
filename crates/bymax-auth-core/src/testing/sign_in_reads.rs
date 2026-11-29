@@ -1,4 +1,4 @@
-//! The failures a test can arm against the two reads that name the sign-in of an exchanged refresh
+//! The failures a test can arm against the reads that name the sign-in of an exchanged refresh
 //! token.
 //!
 //! Layer: a test double of the session store, beside the other in-memory stores.

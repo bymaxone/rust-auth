@@ -298,8 +298,7 @@ impl PlatformAuthService {
     /// Revoke the current platform session: blacklist the access token's `jti` for its
     /// remaining lifetime — only when the token actually verifies as a platform token — and
     /// delete BOTH the primary refresh session and any rotation grace pointer for it. The
-    /// whole sign-in ends with it: every session of its family, and their access tokens, also
-    /// when the presented token was already exchanged.
+    /// whole sign-in ends with it: every session of its family, and their access tokens.
     ///
     /// Answers the administrator's id, empty when nothing named the account.
     ///
@@ -307,7 +306,7 @@ impl PlatformAuthService {
     ///
     /// A session lookup or pending-owner marker that cannot be read is answered before any write.
     /// When a read of an exchanged token's sign-in fails, the family is kept for a repeated logout
-    /// and the other writes still run. Every write is attempted and the first failure is answered,
+    /// and the other writes still run. The first failure is answered,
     /// a refused write before a failed read. A session read live is deleted only once the sign-in
     /// has ended. A session already rotated or evicted is not a failure.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<String, AuthError> {
@@ -361,10 +360,9 @@ impl PlatformAuthService {
         Ok(admin_id)
     }
 
-    /// Settle a logout whose every write succeeded, and announce it when this call owns the
-    /// announcement.
+    /// Settle a logout and announce it when this call owns the announcement.
     ///
-    /// No owner means no session was named by a live record, a marker or a consumed token:
+    /// No owner means no account was named by a live record, a marker or a consumed token:
     /// already signed out, or expired. There is no identity to hand the hook, and logout stays a
     /// success either way: it is idempotent, and answering an error would tell a caller whether a
     /// token was live.
@@ -388,8 +386,8 @@ impl PlatformAuthService {
         Ok(())
     }
 
-    /// End the rest of the sign-in: its access tokens and every platform refresh session of its
-    /// family. Answers whether every write was accepted.
+    /// End the rest of the sign-in.
+    /// Answers whether every write was accepted.
     async fn end_logout_sign_in(
         &self,
         sign_in: &SignIn,

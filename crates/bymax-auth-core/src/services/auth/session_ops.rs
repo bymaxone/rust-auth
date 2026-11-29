@@ -57,7 +57,7 @@ impl AuthEngine {
     ///
     /// A session lookup or pending-owner marker that cannot be read is answered before any write.
     /// When a read of an exchanged token's sign-in fails, the family is kept for a repeated logout
-    /// and the other writes still run. Every write is attempted and the first failure is answered,
+    /// and the other writes still run. The first failure is answered,
     /// a refused write before a failed read. A session read live is deleted only once the sign-in
     /// has ended. A session already rotated or evicted ([`AuthError::SessionNotFound`]) is not a
     /// failure, and the logout is idempotent. The `after_logout` hook fires only for a logout that
@@ -107,7 +107,7 @@ impl AuthEngine {
         }
     }
 
-    /// End the rest of the sign-in: its access tokens and every refresh session of its family.
+    /// End the rest of the sign-in.
     /// Answers whether every write was accepted.
     async fn end_logout_sign_in(
         &self,
@@ -194,8 +194,8 @@ impl AuthEngine {
     /// Settle a logout whose every write succeeded, and announce it to the host when it is the
     /// one that owns the announcement.
     ///
-    /// The hook names the user who was signed out, so it only fires when the session or a
-    /// failed earlier attempt told us who that was. The tenant comes from the same place: a
+    /// The hook names the user who was signed out, so it only fires when an owner is known.
+    /// The tenant comes from the same place: a
     /// repository id is unique only within a tenant, so a hook naming just the id cannot be acted
     /// on without reaching another tenant's account.
     async fn announce_completed_logout(
