@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +40,27 @@ const MFA_TEMP: DecodedToken = {
     exp: 2,
   },
 };
+
+const SECRET = "an-edge-test-hs256-secret-key-0123456789";
+
+/** A signed access token a working codec both decodes and verifies. */
+function signedToken(): string {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const input = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({
+    sub: "u_1",
+    jti: "j_1",
+    tenantId: "t_1",
+    role: "MEMBER",
+    type: "dashboard",
+    status: "ACTIVE",
+    mfaEnabled: false,
+    mfaVerified: false,
+    iat: now - 10,
+    exp: now + 3600,
+  })}`;
+  return `${input}.${createHmac("sha256", SECRET).update(input).digest("base64url")}`;
+}
 
 /** A headers object on a runtime that has no `Headers.getSetCookie`. */
 function headersWithoutGetter(init?: Record<string, string>): Headers {
@@ -83,8 +106,8 @@ describe("edge codec that cannot be loaded", () => {
     });
     const jwt = await import("../src/nextjs/jwt");
 
-    await expect(jwt.decodeJwtToken("a.b.c")).resolves.toEqual(REJECTED);
-    await expect(jwt.verifyJwtToken("a.b.c", "secret")).resolves.toEqual(REJECTED);
+    await expect(jwt.decodeJwtToken(signedToken())).resolves.toEqual(REJECTED);
+    await expect(jwt.verifyJwtToken(signedToken(), SECRET)).resolves.toEqual(REJECTED);
   });
 });
 
