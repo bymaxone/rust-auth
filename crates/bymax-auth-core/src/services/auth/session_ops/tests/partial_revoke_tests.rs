@@ -186,7 +186,7 @@ async fn a_logout_refused_the_family_removal_and_the_marker_is_completed_by_its_
     let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
     let Some((named, sibling)) = two_sessions(&h, &auth).await else { unreachable!() };
     h.stores.fail_next_family_removals(1);
-    h.stores.fail_logout_pending_ops(0, 1);
+    h.stores.fail_logout_pending_ops(0, 2);
     assert!(h.engine.logout("", &named).await.is_err());
 
     let retried = h.engine.logout("", &named).await;

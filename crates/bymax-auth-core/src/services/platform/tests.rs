@@ -5,6 +5,7 @@ use super::*;
 mod enrolment_rotation_tests;
 mod logout_failure_tests;
 mod logout_pending_tests;
+mod logout_rotated_tests;
 mod logout_tests;
 mod mfa_and_rehash_tests;
 mod partial_revoke_tests;

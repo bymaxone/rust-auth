@@ -70,7 +70,7 @@ impl SessionDetailValue {
 pub(super) struct KindPrefixes {
     pub(super) rt: Prefix,
     pub(super) rp: Prefix,
-    cf: Prefix,
+    pub(super) cf: Prefix,
     pub(super) fam: Prefix,
     pub(super) sess: Prefix,
     pub(super) sd: Prefix,
@@ -428,6 +428,7 @@ impl RedisStores {
         kind: SessionKind,
         family_id: &str,
         owner_subject_hash: Option<&str>,
+        entry_ttl_secs: Option<u64>,
     ) -> Result<Vec<String>, RedisStoreError> {
         // An empty family id has no index key; nothing to revoke.
         if family_id.is_empty() {
@@ -442,15 +443,19 @@ impl RedisStores {
         // A member that rotates between this read and the script leaves the set under a new
         // hash, so a caller counting the old one has to be told both.
         let mut family: Vec<String> = conn.smembers(&fam_key).await?;
-        let removed = script::REVOKE_FAMILY
-            .prepare()
+        let mut revoke = script::REVOKE_FAMILY.prepare();
+        revoke
             .key(&fam_key)
             .arg(keys.namespace())
             .arg(prefixes.rt.as_str())
             .arg(prefixes.sd.as_str())
-            .arg(&owner_index)
-            .invoke_async::<Vec<String>>(&mut conn)
-            .await?;
+            .arg(&owner_index);
+        if let Some(ttl_secs) = entry_ttl_secs {
+            revoke
+                .key(keys.key(session_revocation_prefix(kind), family_id))
+                .arg(ttl_secs);
+        }
+        let removed = revoke.invoke_async::<Vec<String>>(&mut conn).await?;
         for hash in removed {
             if !family.contains(&hash) {
                 family.push(hash);
@@ -970,6 +975,22 @@ impl SessionStore for RedisStores {
             .map_err(AuthError::from)
     }
 
+    async fn find_consumed_family(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, AuthError> {
+        Ok(self.find_consumed_family_inner(kind, token_hash).await?)
+    }
+
+    async fn delete_refresh_session(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<(), AuthError> {
+        Ok(self.delete_refresh_session_inner(kind, token_hash).await?)
+    }
+
     async fn find_family_owner(
         &self,
         kind: SessionKind,
@@ -986,7 +1007,19 @@ impl SessionStore for RedisStores {
         family_id: &str,
         owner_subject_hash: Option<&str>,
     ) -> Result<Vec<String>, AuthError> {
-        self.revoke_family_inner(kind, family_id, owner_subject_hash)
+        self.revoke_family_inner(kind, family_id, owner_subject_hash, None)
+            .await
+            .map_err(AuthError::from)
+    }
+
+    async fn revoke_family_with_access(
+        &self,
+        kind: SessionKind,
+        session_id: &str,
+        owner_subject_hash: Option<&str>,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        self.revoke_family_inner(kind, session_id, owner_subject_hash, Some(ttl_secs))
             .await
             .map_err(AuthError::from)
     }

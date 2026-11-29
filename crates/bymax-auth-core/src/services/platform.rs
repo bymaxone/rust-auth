@@ -32,11 +32,9 @@ use bymax_auth_types::{
 use crate::normalize::normalize_email;
 use crate::services::auth::{normalize_anti_enum, spawn_guarded};
 use crate::services::brute_force::BruteForceService;
-use crate::services::logout_pending::{
-    marker_ttl_secs, remember_failed_attempt, resolve_owner, settle_completed,
-};
+use crate::services::logout_pending::{ResolvedOwner, marker_ttl_secs, settle_completed};
+use crate::services::logout_sign_in::SignIn;
 use crate::services::password::PasswordService;
-use crate::services::session_access::end_logout_access;
 use crate::services::token_manager::TokenManagerService;
 use crate::services::{is_refresh_token_shape, note_logout_failure, now_unix, to_hex};
 use crate::traits::{
@@ -300,15 +298,18 @@ impl PlatformAuthService {
     /// Revoke the current platform session: blacklist the access token's `jti` for its
     /// remaining lifetime — only when the token actually verifies as a platform token — and
     /// delete BOTH the primary refresh session and any rotation grace pointer for it. The
-    /// whole sign-in ends with it: every session of its family, and their access tokens.
+    /// whole sign-in ends with it: every session of its family, and their access tokens, also
+    /// when the presented token was already exchanged.
+    ///
+    /// Answers the administrator's id, empty when nothing named the account.
     ///
     /// # Errors
     ///
-    /// Attempts the access-token blacklist, then ends the sign-in, then deletes the refresh
-    /// session and the grace pointer, and answers the first failure.
-    /// A live session read is deleted only once the sign-in has ended: a refused family
-    /// removal leaves it refreshing until a repeated logout succeeds. A session already rotated or
-    /// evicted is not a failure.
+    /// A session lookup or pending-owner marker that cannot be read is answered before any write.
+    /// When a read of an exchanged token's sign-in fails, the family is kept for a repeated logout
+    /// and the other writes still run. Every write is attempted and the first failure is answered,
+    /// a refused write before a failed read. A session read live is deleted only once the sign-in
+    /// has ended. A session already rotated or evicted is not a failure.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<String, AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
         // the record proves whose it is. The admin id used to come from the route's
@@ -321,36 +322,61 @@ impl PlatformAuthService {
         let live = self.logout_live_owner(session_hash.as_deref()).await?;
         let store = self.session_store.as_ref();
         let hash = session_hash.as_deref();
-        let resolved = resolve_owner(store, SessionKind::Platform, hash, live).await?;
-        let admin_id = resolved.owner.as_ref().map_or("", |o| o.user_id.as_str());
+        let mut sign_in = SignIn::find(store, SessionKind::Platform, hash, live).await?;
+        let admin_id = sign_in
+            .resolved
+            .owner
+            .as_ref()
+            .map_or_else(String::new, |owner| owner.user_id.clone());
+        let ttl = marker_ttl_secs(self.tokens.access_ttl());
+        let unrecorded = sign_in
+            .remember(store, SessionKind::Platform, hash, ttl)
+            .await;
         let mut failure = None;
 
         self.blacklist_logout_access_token(access_token, &mut failure)
             .await;
         let ended = self
-            .end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
+            .end_logout_sign_in(&sign_in, unrecorded, &mut failure)
             .await;
         if let Some(session_hash) = hash {
             // Skipped on a refused end: a live session left in place tells a retry whose
             // sign-in to end.
-            if ended || !resolved.is_from_session() {
-                self.revoke_logout_session(session_hash, admin_id, &mut failure)
+            if ended || !sign_in.resolved.is_from_session() {
+                self.revoke_logout_session(session_hash, &admin_id, &mut failure)
                     .await;
             }
             self.delete_logout_grace_pointer(session_hash, &mut failure)
                 .await;
         }
-        if let Some(error) = failure {
-            let ttl = marker_ttl_secs(self.tokens.access_ttl());
-            remember_failed_attempt(store, SessionKind::Platform, hash, &resolved, ttl).await;
+        let marker = (unrecorded, ttl);
+        let concluded = sign_in
+            .conclude(store, SessionKind::Platform, hash, marker, failure)
+            .await;
+        if let Some(error) = concluded {
             return Err(error);
         }
-        // No owner means no live session matched and no failed attempt left a marker: already
-        // signed out, or expired. There is no identity to hand the hook, and logout stays a
-        // success either way: it is idempotent, and answering an error would tell a caller
-        // whether a token was live.
+        self.announce_completed_logout(hash, &sign_in.resolved)
+            .await?;
+        Ok(admin_id)
+    }
+
+    /// Settle a logout whose every write succeeded, and announce it when this call owns the
+    /// announcement.
+    ///
+    /// No owner means no session was named by a live record, a marker or a consumed token:
+    /// already signed out, or expired. There is no identity to hand the hook, and logout stays a
+    /// success either way: it is idempotent, and answering an error would tell a caller whether a
+    /// token was live.
+    async fn announce_completed_logout(
+        &self,
+        session_hash: Option<&str>,
+        resolved: &ResolvedOwner,
+    ) -> Result<(), AuthError> {
+        let store = self.session_store.as_ref();
         let ttl = marker_ttl_secs(self.tokens.access_ttl());
-        let announce = settle_completed(store, SessionKind::Platform, hash, &resolved, ttl).await?;
+        let announce =
+            settle_completed(store, SessionKind::Platform, session_hash, resolved, ttl).await?;
         if let (true, Some(owner)) = (announce, &resolved.owner) {
             let hook_ctx = identity_only_context(&owner.user_id);
             spawn_guarded(run_after_platform_logout(
@@ -359,20 +385,30 @@ impl PlatformAuthService {
                 hook_ctx,
             ));
         }
-        Ok(admin_id.to_owned())
+        Ok(())
     }
 
-    /// End the rest of the sign-in `owner` names: every platform refresh session of its family,
-    /// then its access tokens. Answers whether both were done.
+    /// End the rest of the sign-in: its access tokens and every platform refresh session of its
+    /// family. Answers whether every write was accepted.
     async fn end_logout_sign_in(
         &self,
-        owner: Option<&LogoutOwner>,
+        sign_in: &SignIn,
+        unrecorded: bool,
         failure: &mut Option<AuthError>,
     ) -> bool {
-        let subject = self.session_subject(owner.map_or("", |owner| owner.user_id.as_str()));
+        let owner = sign_in.resolved.owner.as_ref();
+        let subject = owner.map(|owner| self.session_subject(&owner.user_id));
         let store = self.session_store.as_ref();
         let ttl = self.tokens.access_ttl();
-        let ended = end_logout_access(store, SessionKind::Platform, owner, &subject, ttl).await;
+        let ended = sign_in
+            .end_access(
+                store,
+                SessionKind::Platform,
+                subject.as_deref(),
+                ttl,
+                unrecorded,
+            )
+            .await;
         let done = ended.is_ok();
         note_logout_failure(failure, "logout: session access revocation failed", ended);
         done
@@ -427,23 +463,30 @@ impl PlatformAuthService {
         }
     }
 
-    /// Delete the platform refresh session of the presented token: the ownership-checked revoke
-    /// removes the `prt:`/`psd:` keys and the `psess:` membership in one atomic step.
-    /// `SessionNotFound` (already ended, rotated or evicted) is not recorded.
+    /// Delete the platform refresh session of the presented token. With an owner, the
+    /// ownership-checked revoke removes the `prt:`/`psd:` keys and the `psess:` membership in one
+    /// atomic step; `SessionNotFound` (already ended, rotated or evicted) is not recorded. With
+    /// none (`admin_id` empty), the token is the proof and its keys are deleted by hash.
     async fn revoke_logout_session(
         &self,
         session_hash: &str,
         admin_id: &str,
         failure: &mut Option<AuthError>,
     ) {
-        let revoked = self
-            .session_store
-            .revoke_session(
-                SessionKind::Platform,
-                &self.session_subject(admin_id),
-                session_hash,
-            )
-            .await;
+        let store = &self.session_store;
+        let revoked = if admin_id.is_empty() {
+            store
+                .delete_refresh_session(SessionKind::Platform, session_hash)
+                .await
+        } else {
+            store
+                .revoke_session(
+                    SessionKind::Platform,
+                    &self.session_subject(admin_id),
+                    session_hash,
+                )
+                .await
+        };
         let revoked = match revoked {
             Err(AuthError::SessionNotFound) => Ok(()),
             other => other,

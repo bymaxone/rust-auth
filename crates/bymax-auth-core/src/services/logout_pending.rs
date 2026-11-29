@@ -1,11 +1,11 @@
-//! The owner marker a failed logout leaves for the retry that completes it (services layer).
+//! The owner marker a logout leaves for the retry that completes it (services layer).
 //!
 //! A logout attempt that fails a revocation write may already have deleted the refresh session, so
 //! the retry that completes the logout would find no record to say whose logout it was, and the
-//! `afterLogout` hook would be lost. Only a failing attempt that read its owner from the live
-//! session writes a marker; a retry that finds the session gone reads the owner from it, and the
-//! atomic removal of the marker is the claim that makes exactly one retry announce. The same
-//! helpers serve both planes; the store keys the marker by plane.
+//! `afterLogout` hook would be lost. A logout that read its owner from a live session therefore
+//! writes the marker before it removes anything; a retry that finds the session gone reads the
+//! owner from it, and the atomic removal of the marker is the claim that makes exactly one retry
+//! announce. The same helpers serve both planes; the store keys the marker by plane.
 //!
 //! The guarantee, as the shared contract states it:
 //!
@@ -91,29 +91,31 @@ pub(crate) async fn resolve_owner(
     })
 }
 
-/// Leave the marker a retry will read, after an attempt that failed a revocation write.
+/// Record the owner a retry will read, answering whether a record that was due was refused.
 ///
-/// Written only when the owner came from the live session: a retry that read only the marker
-/// does not write one. Best effort, and before the caller raises the logout's own failure.
-pub(crate) async fn remember_failed_attempt(
+/// Due only when the owner came from a live session: a retry that read only the marker does not
+/// write one. Best effort: a refusal is logged and does not fail the logout by itself.
+pub(crate) async fn record_pending_owner(
     store: &dyn SessionStore,
     kind: SessionKind,
     session_hash: Option<&str>,
     resolved: &ResolvedOwner,
     ttl_secs: u64,
-) {
+) -> bool {
     let (Some(hash), Some(owner), false) = (session_hash, &resolved.owner, resolved.from_marker)
     else {
-        return;
+        return false;
     };
-    if let Err(error) = store.put_logout_pending(kind, hash, owner, ttl_secs).await {
-        let cause = crate::services::failure_cause(&error);
-        tracing::warn!(
-            event = "RUST_AUTH_LOGOUT_PENDING_NOT_RECORDED",
-            cause,
-            "logout: the pending owner could not be recorded"
-        );
-    }
+    let Err(error) = store.put_logout_pending(kind, hash, owner, ttl_secs).await else {
+        return false;
+    };
+    let cause = crate::services::failure_cause(&error);
+    tracing::warn!(
+        event = "RUST_AUTH_LOGOUT_PENDING_NOT_RECORDED",
+        cause,
+        "logout: the pending owner could not be recorded"
+    );
+    true
 }
 
 /// Settle a logout that completed with no failure, returning whether to announce it.
@@ -189,7 +191,7 @@ async fn confirm_no_stale_marker(
         Ok(None) => Ok(true),
         Ok(Some(_)) => Err(refused()),
         Err(read) => {
-            remember_failed_attempt(store, kind, Some(hash), resolved, ttl_secs).await;
+            let _ = record_pending_owner(store, kind, Some(hash), resolved, ttl_secs).await;
             Err(crate::services::answer_store_failure(
                 read,
                 "a logout could not remove its stale pending owner",

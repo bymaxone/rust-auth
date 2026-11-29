@@ -78,7 +78,7 @@ async fn a_logout_refused_the_family_removal_keeps_the_session_for_its_retry() {
 async fn a_logout_refused_the_family_removal_and_the_marker_is_completed_by_its_retry() {
     let Some((h, named, sibling, _sid)) = two_sessions().await else { unreachable!() };
     h.stores.fail_next_family_removals(1);
-    h.stores.fail_logout_pending_ops(0, 1);
+    h.stores.fail_logout_pending_ops(0, 2);
     assert!(log_out(&h, &named).await.is_err());
 
     let retried = log_out(&h, &named).await;

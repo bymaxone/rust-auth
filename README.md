@@ -856,7 +856,9 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_LOGOUT_PENDING_STALE_NOT_REMOVED` | warn | A stale pending owner could not be removed |
 | `RUST_AUTH_LOGOUT_REVOCATION_WRITE_FAILED` | warn | A logout revocation write failed (the step is named in the message) |
 | `RUST_AUTH_LOGOUT_SESSION_CLOSED` | info | A session was closed by a logout |
+| `RUST_AUTH_LOGOUT_SESSION_ENTRY_NOT_WRITTEN` | warn | A logout could not write the session entry on its own |
 | `RUST_AUTH_LOGOUT_SESSION_LOOKUP_FAILED` | warn | A logout could not look up the session |
+| `RUST_AUTH_LOGOUT_SIGN_IN_NOT_READ` | warn | A logout could not read the sign-in of an exchanged token |
 | `RUST_AUTH_MEMBERSHIP_CACHE_UNAVAILABLE` | warn | The workspace membership cache could not answer and the call proceeded |
 | `RUST_AUTH_MFA_ACCOUNT_LOCKED` | warn | An MFA call was refused: the account is locked |
 | `RUST_AUTH_MFA_CHALLENGE_PASSED` | info | An MFA challenge was passed |

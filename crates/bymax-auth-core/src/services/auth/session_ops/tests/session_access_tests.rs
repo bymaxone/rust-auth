@@ -365,12 +365,12 @@ async fn an_eviction_past_the_cap_ends_every_session_of_the_evicted_sign_in() {
 }
 
 #[tokio::test]
-async fn a_logout_that_could_not_remove_the_family_fails_and_writes_no_entry() {
+async fn a_logout_that_could_not_remove_the_family_fails_and_still_writes_the_entry() {
     let Some((h, auth, sid)) = with_session().await else { unreachable!() };
     h.stores.fail_next_family_removals(1);
     let first = h.engine.logout("", &auth.refresh_token).await;
     assert!(first.is_err());
-    assert_eq!(entry(&h, &sid), None);
+    assert_eq!(entry(&h, &sid), Some(ENTRY_TTL));
 
     assert!(h.engine.logout("", &auth.refresh_token).await.is_ok());
     assert_eq!(entry(&h, &sid), Some(ENTRY_TTL));

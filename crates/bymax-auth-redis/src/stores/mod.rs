@@ -16,6 +16,7 @@
 mod access_denied;
 mod brute_force;
 mod logout_pending;
+mod logout_sign_in;
 mod membership_cache;
 #[cfg(feature = "mfa")]
 pub(crate) mod mfa;

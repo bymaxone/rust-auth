@@ -1852,6 +1852,20 @@ mod tests {
         ) -> Result<(), AuthError> {
             Ok(())
         }
+        async fn find_consumed_family(
+            &self,
+            _kind: SessionKind,
+            _token_hash: &str,
+        ) -> Result<Option<String>, AuthError> {
+            Ok(None)
+        }
+        async fn delete_refresh_session(
+            &self,
+            _kind: SessionKind,
+            _token_hash: &str,
+        ) -> Result<(), AuthError> {
+            Ok(())
+        }
         async fn find_family_owner(
             &self,
             _kind: SessionKind,
@@ -2082,6 +2096,18 @@ mod tests {
         assert!(
             store
                 .revoke_all(SessionKind::Dashboard, &subject("u1"))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            store
+                .find_consumed_family(SessionKind::Dashboard, "h")
+                .await,
+            Ok(None)
+        ));
+        assert!(
+            store
+                .delete_refresh_session(SessionKind::Dashboard, "h")
                 .await
                 .is_ok()
         );

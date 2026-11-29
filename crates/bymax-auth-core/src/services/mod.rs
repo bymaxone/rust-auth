@@ -35,6 +35,7 @@
 mod account_status;
 mod adapter_api;
 mod logout_pending;
+mod logout_sign_in;
 
 pub use adapter_api::{IssuedWsTicket, WS_TICKET_TTL_SECONDS};
 pub use verifier::{AuthPlane, VerifiedAccessToken, VerifyAccessOptions};

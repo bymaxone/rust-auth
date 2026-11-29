@@ -134,11 +134,11 @@ async fn only_an_attempt_that_read_the_live_session_leaves_a_marker() {
     );
     let kind = SessionKind::Dashboard;
     let store = store();
-    remember_failed_attempt(&store, kind, Some(HASH), &marked, 900).await;
-    remember_failed_attempt(&store, kind, None, &live, 900).await;
-    remember_failed_attempt(&store, kind, Some(HASH), &ResolvedOwner::live(None), 900).await;
+    record_pending_owner(&store, kind, Some(HASH), &marked, 900).await;
+    record_pending_owner(&store, kind, None, &live, 900).await;
+    record_pending_owner(&store, kind, Some(HASH), &ResolvedOwner::live(None), 900).await;
     assert_eq!(store.peek_logout_pending(kind, HASH), None);
-    remember_failed_attempt(&store, kind, Some(HASH), &live, 900).await;
+    record_pending_owner(&store, kind, Some(HASH), &live, 900).await;
     assert_eq!(store.peek_logout_pending(kind, HASH), Some((owner(), 900)));
 }
 
@@ -147,7 +147,7 @@ async fn a_marker_that_cannot_be_written_is_logged_and_does_not_raise() {
     let store = store();
     store.fail_logout_pending_ops(0, 1);
     let live = ResolvedOwner::live(Some(owner()));
-    remember_failed_attempt(&store, SessionKind::Dashboard, Some(HASH), &live, 900).await;
+    record_pending_owner(&store, SessionKind::Dashboard, Some(HASH), &live, 900).await;
     assert_eq!(
         store.peek_logout_pending(SessionKind::Dashboard, HASH),
         None

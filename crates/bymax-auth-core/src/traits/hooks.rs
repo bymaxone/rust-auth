@@ -626,8 +626,7 @@ mod tests {
 
     #[tokio::test]
     async fn noop_fire_and_forget_defaults_all_succeed() {
-        // Every notification hook must be a no-op success on the default impl; this covers
-        // all eleven default bodies.
+        // A notification hook left on its default must be a no-op success.
         let hooks = NoOpAuthHooks;
         let user = safe_user();
         let c = ctx();
@@ -647,6 +646,12 @@ mod tests {
         );
         assert!(hooks.after_invitation_accepted(&user, &c).await.is_ok());
         assert!(hooks.on_new_session(&user, &session(), &c).await.is_ok());
+        assert!(
+            hooks
+                .on_refresh_token_reuse_detected("u1", "family", &c)
+                .await
+                .is_ok()
+        );
         assert!(hooks.on_session_evicted("u1", "hash", &c).await.is_ok());
         let event = WorkspaceAuditEvent {
             tenant_id: "t1".into(),

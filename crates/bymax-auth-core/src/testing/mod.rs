@@ -661,6 +661,8 @@ pub struct InMemoryStores {
     /// Armed count of `revoke_session_access` calls that must fail, set through
     /// [`InMemoryStores::fail_next_session_access_writes`].
     forced_session_access_write_failures: Mutex<usize>,
+    /// Armed failures of the reads that name an exchanged token's sign-in.
+    sign_in_reads: sign_in_reads::Failures,
     /// Armed failures for the removal of a whole refresh-token family.
     forced_family_removal_failures: Mutex<usize>,
     /// Session lookups left to answer as a record that cannot be decoded.
@@ -1263,11 +1265,33 @@ impl SessionStore for InMemoryStores {
         Ok(())
     }
 
+    async fn find_consumed_family(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, AuthError> {
+        self.sign_in_reads.take_consumed()?;
+        Ok(lock(&self.consumed)
+            .get(&(kind, token_hash.to_owned()))
+            .cloned())
+    }
+
+    async fn delete_refresh_session(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<(), AuthError> {
+        self.take_forced_failure()?;
+        lock(&self.sessions).remove(&(kind, token_hash.to_owned()));
+        Ok(())
+    }
+
     async fn find_family_owner(
         &self,
         kind: SessionKind,
         family_id: &str,
     ) -> Result<Option<SessionRecord>, AuthError> {
+        self.sign_in_reads.take_family_owner()?;
         if family_id.is_empty() {
             return Ok(None);
         }
@@ -1923,6 +1947,7 @@ mod membership_cache_tests;
 mod otp_cooldown;
 mod owned_sign_in;
 mod rate_limit;
+mod sign_in_reads;
 mod user_status;
 mod workspace;
 pub mod workspace_invitation_scenarios;

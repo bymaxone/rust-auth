@@ -19,6 +19,8 @@ mod family_race;
 mod grace_successor;
 #[path = "redis_stores/logout_pending.rs"]
 mod logout_pending;
+#[path = "redis_stores/logout_sign_in.rs"]
+mod logout_sign_in;
 #[path = "redis_stores/otp_attempts.rs"]
 mod otp_attempts;
 #[path = "redis_stores/owned_sign_in.rs"]
