@@ -30,7 +30,7 @@ const DEFAULT_REFRESH_ENDPOINT = "/api/auth/client-refresh";
 /** The default request timeout, in milliseconds. `0` disables the timeout entirely. */
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** The default content type sent with every request unless the caller overrides it. */
+/** The default content type, sent with a string body and with a request that has no body. */
 const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
   "Content-Type": "application/json",
 };
@@ -55,7 +55,11 @@ export interface AuthFetchConfig {
   refreshEndpoint?: string;
   /** The `credentials` mode for every request. Defaults to `'include'` (cookie sessions). */
   credentials?: RequestCredentials;
-  /** Headers merged into every request; per-request headers win. Defaults to a JSON content type. */
+  /**
+   * Headers sent with every request; a `Request` input's headers override them, and `init.headers`
+   * override both. When omitted, a JSON content type goes with a string body or no body, and any
+   * other body names its own.
+   */
   defaultHeaders?: Record<string, string>;
   /** Invoked once when a 401 refresh ultimately fails, so the host can route to sign-in. */
   onSessionExpired?: () => void;
@@ -73,6 +77,11 @@ export interface AuthFetchConfig {
  * and token-lifecycle endpoints never trigger a refresh (loop guard); a failed refresh calls
  * `onSessionExpired` and surfaces the original 401.
  *
+ * A `Request` input keeps its method, headers, body and signal (`init.signal` replaces the
+ * signal); `credentials` comes from `init` or the config, not from the `Request`. A
+ * `ReadableStream` passed as `init.body` can be read only once: its 401 still refreshes the
+ * session, and is then returned without a retry.
+ *
  * @param config - Optional behavior overrides; see {@link AuthFetchConfig}.
  * @returns A reusable {@link AuthFetch}.
  */
@@ -80,36 +89,32 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
   const baseUrl = config.baseUrl ?? "";
   const refreshEndpoint = config.refreshEndpoint ?? DEFAULT_REFRESH_ENDPOINT;
   const credentials = config.credentials ?? "include";
-  const defaultHeaders = config.defaultHeaders ?? { ...DEFAULT_HEADERS };
+  const configuredHeaders = config.defaultHeaders;
+  const defaultHeaders = configuredHeaders ?? { ...DEFAULT_HEADERS };
   const timeout = config.timeout ?? DEFAULT_TIMEOUT_MS;
   const skipSuffixes = buildAuthRefreshSkipSuffixes(config.routePrefix);
   const onSessionExpired = config.onSessionExpired;
 
-  // The shared in-flight refresh. Concurrent 401s read this same promise so the refresh
-  // endpoint is hit at most once per burst (single-flight).
-  let refreshInFlight: Promise<boolean> | null = null;
-
-  const runRefresh = (): Promise<boolean> => {
-    if (refreshInFlight === null) {
-      refreshInFlight = performRefresh(
-        refreshEndpoint,
-        baseUrl,
-        credentials,
-        defaultHeaders,
-      );
-      // Clear the slot once settled so a later 401 burst can refresh again.
-      void refreshInFlight.finally(() => {
-        refreshInFlight = null;
-      });
-    }
-    return refreshInFlight;
-  };
+  // Concurrent 401s share one in-flight refresh, so a burst posts to the endpoint at most once.
+  const runRefresh = singleFlight(() =>
+    performRefresh(refreshEndpoint, baseUrl, credentials, defaultHeaders),
+  );
 
   return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
     const resolvedUrl = resolveUrl(toUrlString(input), baseUrl);
-    const mergedInit = mergeInit(init, credentials, defaultHeaders);
+    const mergedInit = mergeInit(
+      request,
+      init,
+      credentials,
+      configuredHeaders ?? builtInHeaders(request, init?.body),
+    );
+    // A Request's body can be read once, so each send takes a clone. An `init.body` replaces it
+    // unread, and cloning would then reject a Request whose body is already consumed or locked.
+    const target = (): Request | string | undefined =>
+      init?.body == null ? request?.clone() : request;
     const send = (): Promise<Response> =>
-      fetchWithTimeout(resolvedUrl, mergedInit, timeout);
+      fetchWithTimeout(target() ?? resolvedUrl, mergedInit, timeout);
 
     const response = await send();
     if (
@@ -124,7 +129,23 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
       onSessionExpired?.();
       return response;
     }
-    return send();
+    if (init?.body instanceof ReadableStream) return response;
+    // Awaited so the Request stays held: the caller's abort reaches the retry through it.
+    return await send();
+  };
+}
+
+/** Share one in-flight `run`: callers during it get its promise; it re-arms once settled. */
+function singleFlight(run: () => Promise<boolean>): () => Promise<boolean> {
+  let inFlight: Promise<boolean> | null = null;
+  return () => {
+    if (inFlight === null) {
+      inFlight = run();
+      void inFlight.finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
   };
 }
 
@@ -163,27 +184,55 @@ function resolveRefreshUrl(refreshEndpoint: string, baseUrl: string): string {
   return resolveUrl(refreshEndpoint, baseUrl);
 }
 
-/** Merge the per-request init with the wrapper defaults; per-request values take precedence. */
+/**
+ * The headers sent when the config names no `defaultHeaders`: the JSON content type for a string
+ * body or no body, and nothing for any other body. `request.body` is `undefined` where the
+ * platform does not expose it, which counts as a body.
+ */
+function builtInHeaders(
+  request: Request | undefined,
+  body: BodyInit | null | undefined,
+): Record<string, string> {
+  const takesJson =
+    body === undefined || body === null
+      ? request === undefined || request.body === null
+      : typeof body === "string";
+  return takesJson ? { ...DEFAULT_HEADERS } : {};
+}
+
+/**
+ * Layer the headers (defaults, then the `Request`, then `init`), and set the credentials mode and
+ * the signal. The `Request`'s own signal goes into the init because what is sent is a clone, and
+ * Node holds a clone's link to that signal only weakly: after a collection an abort is lost.
+ */
 function mergeInit(
+  request: Request | undefined,
   init: RequestInit | undefined,
   credentials: RequestCredentials,
   defaultHeaders: Record<string, string>,
 ): RequestInit {
   const headers = new Headers(defaultHeaders);
-  if (init?.headers) {
-    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-  }
-  return { ...init, credentials: init?.credentials ?? credentials, headers };
+  const override = (value: string, key: string): void => {
+    headers.set(key, value);
+  };
+  request?.headers.forEach(override);
+  new Headers(init?.headers).forEach(override);
+  return {
+    ...init,
+    credentials: init?.credentials ?? credentials,
+    headers,
+    signal: init?.signal === undefined ? request?.signal : init.signal,
+  };
 }
 
 /** Run a `fetch` bounded by an abort timeout; `timeout <= 0` disables the bound. */
 async function fetchWithTimeout(
-  url: string,
+  target: Request | string,
   init: RequestInit,
   timeout: number,
 ): Promise<Response> {
   if (timeout <= 0) {
-    return fetch(url, init);
+    return fetch(target, init);
   }
   const controller = new AbortController();
   const timer = setTimeout(() => {
@@ -191,7 +240,7 @@ async function fetchWithTimeout(
   }, timeout);
   const signal = combineSignals(init.signal, controller.signal);
   try {
-    return await fetch(url, { ...init, signal });
+    return await fetch(target, { ...init, signal });
   } finally {
     clearTimeout(timer);
   }

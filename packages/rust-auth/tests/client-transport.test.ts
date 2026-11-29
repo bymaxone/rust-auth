@@ -58,7 +58,7 @@ describe("createAuthFetch — request normalization", () => {
 
     await createAuthFetch({ timeout: 0 })(new Request("https://api.test/things"));
 
-    expect(callAt(mock)[0]).toBe("https://api.test/things");
+    expect(new Request(...callAt(mock)).url).toBe("https://api.test/things");
   });
 
   // Per-request headers override defaults while the other defaults survive.
