@@ -26,6 +26,8 @@ function installFetch(handler: FetchHandler): RecordedCall[] {
     calls.push({ url: String(input instanceof Request ? input.url : input), init: init ?? {} });
     return handler(input, init);
   };
+  // A test double implements only the call signature the client uses, not all of `fetch`.
+  // https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#type-assertions
   globalThis.fetch = vi.fn(mock) as unknown as typeof fetch;
   return calls;
 }
@@ -233,6 +235,8 @@ describe("fetchWithTimeout — AbortSignal.any fallback", () => {
         }
         signal?.addEventListener("abort", fail);
       });
+    // A test double implements only the call signature the client uses, not all of `fetch`.
+    // https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#type-assertions
     globalThis.fetch = vi.fn(mock) as unknown as typeof fetch;
   }
 

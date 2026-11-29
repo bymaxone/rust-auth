@@ -241,7 +241,11 @@ function toUrlString(input: RequestInfo | URL): string {
 
 /** Prepend `baseUrl` to a relative URL; absolute and protocol-relative URLs pass through. */
 function resolveUrl(url: string, baseUrl: string): string {
-  if (baseUrl === "" || /^([a-z][a-z0-9+.-]*:)?\/\//i.test(url)) {
+  if (
+    baseUrl === "" ||
+    url.startsWith("//") ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
+  ) {
     return url;
   }
   return `${trimTrailingSlashes(baseUrl)}/${trimLeadingSlashes(url)}`;
