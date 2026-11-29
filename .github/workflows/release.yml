@@ -91,10 +91,12 @@ jobs:
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish
-        # `--no-verify` keeps third-party build code away from the registry token: cargo's
-        # verification build runs the dependencies' build scripts, which inherit this step's
-        # environment. The `verify` job rebuilds every crate from its tarball with no
-        # credential. https://doc.rust-lang.org/cargo/commands/cargo-publish.html
+        # `--no-verify` keeps third-party build code away from the registry token. Cargo's
+        # verification build runs build scripts with this step's environment: measured, a
+        # dependency's `build.rs` run by `cargo package` sees `CARGO_REGISTRY_TOKEN`. The
+        # `verify` job rebuilds every crate from its tarball with no credential
+        # (`cargo publish --workspace --dry-run`).
+        # https://doc.rust-lang.org/cargo/commands/cargo-publish.html
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --workspace --no-verify
