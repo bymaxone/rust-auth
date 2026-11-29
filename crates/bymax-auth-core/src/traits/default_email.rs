@@ -243,7 +243,7 @@ pub enum DeliveryErrorPolicy {
 
 /// The default [`EmailProvider`] over an [`AuthEmailSink`] delivery channel.
 ///
-/// ```no_run
+/// ```
 /// use std::sync::Arc;
 /// use bymax_auth_core::traits::{
 ///     AuthEmailSink, DefaultAuthEmailProvider, EmailError, OutgoingEmail,
