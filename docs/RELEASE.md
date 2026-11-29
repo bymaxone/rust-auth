@@ -39,7 +39,7 @@ Triggered by a `v*.*.*` tag push, or by `workflow_dispatch`. One run at a time
    it from its tarball.
 2. **`crates`** (needs `verify`) — environment `crates-io-publish`; exchanges the
    job's OIDC token for a short-lived crates.io credential
-   (`rust-lang/crates-io-auth-action`) and runs `cargo publish --workspace`.
+   (`rust-lang/crates-io-auth-action`) and runs `cargo publish --workspace --no-verify`.
 3. **`npm`** (needs `crates`) — environment `npm-publish`; builds the WASM and the
    ESM + CJS bundles, runs `attw` (`check:exports`) and the Vitest suite with
    coverage, then `npm publish --provenance --access public` (OIDC, no `NPM_TOKEN`).
