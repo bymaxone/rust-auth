@@ -511,7 +511,6 @@ export function parseSetCookieHeader(raw: string): ParsedSetCookie {
   const eq = pair.indexOf("=");
   if (eq <= 0) return { name: "" };
   const name = pair.slice(0, eq).trim();
-  if (name === "") return { name: "" };
 
   const parsed: ParsedSetCookie = { name, value: pair.slice(eq + 1).trim() };
   for (const attribute of segments.slice(1)) {

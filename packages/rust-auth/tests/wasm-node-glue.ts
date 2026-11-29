@@ -24,7 +24,7 @@ const wasmModule = new WebAssembly.Module(wasmBytes);
 // every declared import module to the glue namespace so instantiation is name-agnostic.
 const importObject: WebAssembly.Imports = {};
 for (const descriptor of WebAssembly.Module.imports(wasmModule)) {
-  importObject[descriptor.module] = bg as unknown as WebAssembly.ModuleImports;
+  importObject[descriptor.module] = bg;
 }
 
 const instance = new WebAssembly.Instance(wasmModule, importObject);
