@@ -8,9 +8,11 @@
 //! both directions: an entry without a property fails, and so does a transformed property without
 //! an entry.
 //!
-//! Known limit, shared with the artefact: a future transform that is the identity on the probe
-//! input escapes the probe, and a transform written without a `serde` attribute escapes the
-//! inventory.
+//! The probe and the source inventory see only what the artefact's input and the `serde`
+//! attributes show. `behaviour` reads every request property with a corpus instead. Known limit:
+//! a transform that is the identity on every corpus value is not seen.
+
+mod behaviour;
 
 use std::collections::BTreeSet;
 
