@@ -9,7 +9,8 @@ impl SessionService {
     /// one removes its whole sign-in, so after the first removal the index is read again before
     /// each further live victim, which is ended only if that read shows more than `cap`; a chosen
     /// session already gone with an earlier one's sign-in still fires the eviction hook. A victim
-    /// that cannot be removed is not replaced.
+    /// that cannot be removed is not replaced, and the hook does not fire for it: it is still
+    /// live, so a later sign-in that does remove it is the one that reports it.
     pub(super) async fn evict(
         &self,
         subject: &str,
@@ -27,7 +28,9 @@ impl SessionService {
                 }
                 self.evict_one(subject, victim, &mut removed).await;
             }
-            self.fire_session_evicted(user_id, victim, ctx);
+            if removed.contains(victim) {
+                self.fire_session_evicted(user_id, victim, ctx);
+            }
         }
     }
 

@@ -2222,9 +2222,20 @@ mod tests {
         // exists to make visible.
         assert!(matches!(svc.list_sessions("t1", &uid, Some(&new)).await, Ok(v) if v.len() == 2));
 
-        // Both failing hooks (new session, eviction) really ran, detached, after the call.
-        settle_until(|| erroring.calls.load(Ordering::Relaxed) >= 2).await;
-        assert_eq!(erroring.calls.load(Ordering::Relaxed), 2);
+        // Only the failing new-session hook ran: the kept session was not evicted, so the
+        // eviction hook is not told it was.
+        settle_until(|| erroring.calls.load(Ordering::Relaxed) >= 1).await;
+        assert_eq!(erroring.calls.load(Ordering::Relaxed), 1);
+
+        // The next login removes it, and both failing hooks (new session, eviction) run.
+        assert!(
+            svc.after_session_created(&new_record, &new, &ctx())
+                .await
+                .is_ok()
+        );
+        assert!(matches!(svc.list_sessions("t1", &uid, Some(&new)).await, Ok(v) if v.len() == 1));
+        settle_until(|| erroring.calls.load(Ordering::Relaxed) >= 3).await;
+        assert_eq!(erroring.calls.load(Ordering::Relaxed), 3);
     }
 
     #[tokio::test]

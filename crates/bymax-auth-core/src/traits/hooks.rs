@@ -509,8 +509,10 @@ pub trait AuthHooks: Send + Sync {
         Ok(())
     }
 
-    /// Called when the session manager evicts a session to make room for a new one (FIFO).
-    /// `evicted_session_hash` is the stored hash, never the raw token.
+    /// Called when the session manager evicts a session to make room for a new one (FIFO),
+    /// once that session is removed or found already gone; a session the store refused to
+    /// remove is still live and is not reported. `evicted_session_hash` is the stored hash,
+    /// never the raw token.
     async fn on_session_evicted(
         &self,
         user_id: &str,
