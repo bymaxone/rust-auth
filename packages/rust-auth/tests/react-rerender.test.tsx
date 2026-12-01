@@ -123,7 +123,7 @@ describe("AuthProvider — the expiry notification", () => {
   });
 });
 
-describe("useAuth — a throttled logout", () => {
+describe("useAuth — a logout failure that is not a refusal", () => {
   // A 429 means the server did not act, so the held session is kept rather than revalidated.
   it("rejects without revalidating", async () => {
     const client = fakeClient();
@@ -132,6 +132,18 @@ describe("useAuth — a throttled logout", () => {
     await settle();
 
     await act(() => expect(hook.result.current.auth.logout()).rejects.toEqual({ status: 429 }));
+
+    expect(client.getMe).toHaveBeenCalledTimes(1);
+  });
+
+  // Only a numeric 4xx status is a refusal; a status carried as a string is not read as one.
+  it("rejects without revalidating when the status is not a number", async () => {
+    const client = fakeClient();
+    client.logout.mockRejectedValue({ status: "404" });
+    const hook = mount({ client });
+    await settle();
+
+    await act(() => expect(hook.result.current.auth.logout()).rejects.toEqual({ status: "404" }));
 
     expect(client.getMe).toHaveBeenCalledTimes(1);
   });
@@ -147,6 +159,8 @@ describe("AuthProvider — a re-render with new props", () => {
     props.client = next;
     hook.rerender();
     await settle();
+
+    expect(next.getMe).toHaveBeenCalledTimes(1);
 
     const { auth } = hook.result.current;
     await act(async () => {
