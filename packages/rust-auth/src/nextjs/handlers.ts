@@ -94,20 +94,19 @@ function resolveHandlerConfig(
   };
 }
 
+/** One of the generated default route paths, all under `/auth/`. */
+type AuthRoute = (typeof AUTH_ROUTES)[keyof typeof AUTH_ROUTES];
+
 /** Rebase a default `/auth/...` route path onto the configured mount prefix. */
-function rebaseRoute(routePath: string, routePrefix: string): string {
-  const from = `/${AUTH_ROUTE_PREFIX}`;
-  if (routePrefix === AUTH_ROUTE_PREFIX) return routePath;
-  const to = `/${trimSlashes(routePrefix)}`;
-  return routePath.startsWith(`${from}/`) || routePath === from
-    ? `${to}${routePath.slice(from.length)}`
-    : routePath;
+function rebaseRoute(routePath: AuthRoute, routePrefix: string): string {
+  const defaultMount = `/${AUTH_ROUTE_PREFIX}`;
+  return `/${trimSlashes(routePrefix)}${routePath.slice(defaultMount.length)}`;
 }
 
 /** Run a backend call, returning `null` instead of throwing on a transport failure. */
 async function callBackend(
   config: ResolvedHandlerConfig,
-  routePath: string,
+  routePath: AuthRoute,
   request: NextRequest,
 ): Promise<Response | null> {
   try {
@@ -336,7 +335,7 @@ export function createLogoutHandler(
       return logoutFailed(backendResponse.status, AUTH_ERROR_CODES.INTERNAL);
     }
 
-    const response = NextResponse.json({ ok: true }, { status: 200 });
+    const response = NextResponse.json({ ok: true });
     clearSessionCookies(
       response,
       resolved.cookieDomain,

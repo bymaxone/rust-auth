@@ -172,13 +172,13 @@ export function createAuthProxy(config: AuthProxyConfig): AuthProxyInstance {
     // Fail closed: a request is authenticated only by an authoritative HS256 verification
     // with a non-empty secret. Without a secret the decode-only path would admit any
     // structurally valid (even forged) token, so a missing secret is unauthenticated.
-    const decoded: DecodedToken =
-      token !== undefined && typeof secret === "string" && secret.length > 0
-        ? await verifyJwtToken(token, secret, {
-            issuer: resolved.expectedIssuer,
-            audience: resolved.expectedAudience,
-          })
-        : { isValid: false, signatureVerified: false };
+    if (token === undefined || secret === null || secret.length === 0) {
+      return handleUnauthenticated(request, resolved);
+    }
+    const decoded: DecodedToken = await verifyJwtToken(token, secret, {
+      issuer: resolved.expectedIssuer,
+      audience: resolved.expectedAudience,
+    });
 
     // Reject an unverified, expired, or non-access token. `signatureVerified` rather than
     // `isValid`: the latter is `true` for any structurally decodable, unexpired token, which is
@@ -246,9 +246,13 @@ function handleUnauthenticated(
   return redirectToLogin(request, config.loginPath, "expired");
 }
 
-/** Control characters that must never reach a header value: a raw CR or LF splits the response. */
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const FORBIDDEN_IN_PATH = /[\u0000-\u001f\u007f]/;
+/**
+ * Whether `path` holds a control character (U+0000 to U+001F, or U+007F). None may reach a header
+ * value: a raw CR or LF splits the response.
+ */
+function holdsControlCharacter(path: string): boolean {
+  return Array.from(path).some((char) => char < " " || char === "\u007f");
+}
 
 /**
  * Reduce `path` to something that can only ever name a location on this origin.
@@ -269,7 +273,7 @@ const FORBIDDEN_IN_PATH = /[\u0000-\u001f\u007f]/;
 export function toSameOriginPath(path: string): string {
   if (!path.startsWith("/")) return "/";
   if (path.startsWith("//") || path.startsWith("/\\")) return "/";
-  if (FORBIDDEN_IN_PATH.test(path)) return "/";
+  if (holdsControlCharacter(path)) return "/";
   return path;
 }
 
@@ -433,7 +437,7 @@ function isAccessToken(token: DecodedToken): boolean {
 function redirectCount(request: NextRequest): number {
   const raw = request.nextUrl.searchParams.get(REDIRECT_COUNT_PARAM);
   const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  return Number.isFinite(parsed) ? Math.max(parsed, 0) : 0;
 }
 
 /** A parsed `Set-Cookie` header. {@link parseSetCookieHeader} never returns `null`. */
@@ -491,10 +495,13 @@ export function dedupeSetCookieHeaders(cookies: readonly string[]): string[] {
   return [...byName.values()];
 }
 
-/** Split a `key=value` cookie attribute into its key and (possibly empty) value. */
+/**
+ * Split a `key=value` cookie attribute into its key and (possibly empty) value. The attribute
+ * arrives trimmed; only the whitespace around its `=` is left to remove.
+ */
 function splitAttribute(attribute: string): [string, string] {
   const index = attribute.indexOf("=");
-  if (index === -1) return [attribute.trim(), ""];
+  if (index === -1) return [attribute, ""];
   return [attribute.slice(0, index).trim(), attribute.slice(index + 1).trim()];
 }
 
@@ -507,14 +514,14 @@ function splitAttribute(attribute: string): [string, string] {
  */
 export function parseSetCookieHeader(raw: string): ParsedSetCookie {
   const segments = raw.split(";").map((part) => part.trim()).filter((part) => part !== "");
-  const pair = segments[0] ?? "";
+  const [pair, ...attributes] = segments;
+  if (pair === undefined) return { name: "" };
   const eq = pair.indexOf("=");
   if (eq <= 0) return { name: "" };
   const name = pair.slice(0, eq).trim();
-  if (name === "") return { name: "" };
 
   const parsed: ParsedSetCookie = { name, value: pair.slice(eq + 1).trim() };
-  for (const attribute of segments.slice(1)) {
+  for (const attribute of attributes) {
     const [key, value] = splitAttribute(attribute);
     switch (key.toLowerCase()) {
       case "path":
@@ -537,8 +544,6 @@ export function parseSetCookieHeader(raw: string): ParsedSetCookie {
         break;
       case "samesite":
         parsed.sameSite = value;
-        break;
-      default:
         break;
     }
   }
@@ -614,7 +619,7 @@ export function resolveSafeDestination(
   origin: string,
   loginPath: string,
 ): string {
-  if (raw === null || raw === undefined || raw === "") return loginPath;
+  if (raw === null || raw === undefined) return loginPath;
   if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return loginPath;
   try {
     const candidate = new URL(raw, origin);

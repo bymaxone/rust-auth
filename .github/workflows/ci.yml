@@ -80,11 +80,9 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Feature matrix — each feature is verified in isolation to catch accidental
-  # cross-feature dependencies or features that only compile when combined.
-  # bymax-auth-crypto and the bymax-auth facade both mandate at least one hasher
-  # (scrypt or argon2) via compile_error!, so they cannot be run feature-by-feature
-  # (an isolated non-hasher feature would fail the guard); they are checked
-  # separately with valid combinations, and the rest use cargo-hack --each-feature.
+  # cross-feature dependencies or features that only compile when combined. The runs,
+  # and why they are shaped as they are, live in scripts/feature-matrix.sh, which
+  # scripts/verify-like-ci.sh runs too.
   # ─────────────────────────────────────────────────────────────────────────────
   feature-matrix:
     name: feature matrix (cargo-hack)
@@ -96,27 +94,11 @@ jobs:
         with:
           rustflags: "-D warnings"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-hack
-      - name: Hasher-gated crates — valid combinations
-        run: |
-          for features in scrypt argon2 'scrypt,argon2' 'scrypt,mfa' 'argon2,mfa' 'scrypt,argon2,mfa'; do
-            echo "checking bymax-auth-crypto --features $features"
-            cargo check -p bymax-auth-crypto --no-default-features --features "$features" --locked
-          done
-          for features in scrypt argon2 'scrypt,argon2' full; do
-            echo "checking bymax-auth --features $features"
-            cargo check -p bymax-auth --no-default-features --features "$features" --locked
-          done
       - name: Workspace feature matrix (each feature in isolation)
-        run: |
-          cargo hack check \
-            --workspace \
-            --exclude bymax-auth-crypto \
-            --exclude bymax-auth \
-            --each-feature \
-            --locked
+        run: bash scripts/feature-matrix.sh
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Container-backed tests. A test that returns early because Docker is missing passes while
@@ -273,7 +255,7 @@ jobs:
           rustflags: "-D warnings"
           target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
       - name: Build the edge wasm (npm bundler target, JWT-only)
@@ -300,7 +282,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           rustflags: "-D warnings"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-deny,cargo-audit
       - run: cargo install --locked cargo-vet@0.10.2
@@ -396,7 +378,7 @@ jobs:
       - name: Install the nightly toolchain (rustdoc JSON for public-api)
         run: rustup toolchain install nightly --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-public-api,cargo-semver-checks
       - name: Snapshot the public API of every published crate
@@ -454,7 +436,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "fuzz -> fuzz/target"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-fuzz
       - name: Compile every fuzz target (build-only smoke)
@@ -480,7 +462,7 @@ jobs:
           rustflags: "-D warnings"
           target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
       - name: Install npm dependencies
@@ -508,11 +490,10 @@ jobs:
       - name: Validate the TypeDoc API surface renders
         working-directory: packages/rust-auth
         run: npx typedoc --emit none
-      - name: Run the Vitest suite under the coverage ratchet
+      - name: Run the Vitest suite at full coverage
         working-directory: packages/rust-auth
-        # Thresholds live in vitest.config.ts and are pinned just under what the suite
-        # currently reaches, so this layer's coverage can only go up. The Rust crates are
-        # gated at 100% separately by the reusable workflow above.
+        # Thresholds live in vitest.config.ts and require 100% of this layer. The Rust
+        # crates are gated separately by the reusable workflow above.
         run: npm run test:cov
 
   # ─────────────────────────────────────────────────────────────────────────────
@@ -539,7 +520,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target\nexamples -> examples/target"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
       # Rust examples — their own workspace; build + clippy-as-error over all targets.
@@ -598,7 +579,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target\nexamples -> examples/target"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
       # Crate smoke — boots the router over a real Redis (testcontainers) and asserts
@@ -652,7 +633,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target\nexamples -> examples/target"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
       # Build the backend binary up front so the harness spawn does not pay for a cold

@@ -26,7 +26,7 @@ function installFetch(handler: FetchHandler): RecordedCall[] {
     calls.push({ url: String(input instanceof Request ? input.url : input), init: init ?? {} });
     return handler(input, init);
   };
-  globalThis.fetch = vi.fn(mock) as unknown as typeof fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(mock);
   return calls;
 }
 
@@ -233,7 +233,7 @@ describe("fetchWithTimeout — AbortSignal.any fallback", () => {
         }
         signal?.addEventListener("abort", fail);
       });
-    globalThis.fetch = vi.fn(mock) as unknown as typeof fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(mock);
   }
 
   it("aborts via the timeout when AbortSignal.any is unavailable and a caller signal is given", async () => {

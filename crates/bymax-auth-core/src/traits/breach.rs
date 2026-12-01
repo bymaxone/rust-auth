@@ -70,7 +70,7 @@ const PREFIX_LENGTH: usize = 5;
 ///
 /// # Examples
 ///
-/// ```no_run
+/// ```
 /// # use std::sync::Arc;
 /// # use bymax_auth_core::traits::{HibpBreachChecker, HttpClient};
 /// # fn wire(http: Arc<dyn HttpClient>) {

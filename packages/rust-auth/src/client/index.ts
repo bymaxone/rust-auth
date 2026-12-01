@@ -30,7 +30,7 @@ const DEFAULT_REFRESH_ENDPOINT = "/api/auth/client-refresh";
 /** The default request timeout, in milliseconds. `0` disables the timeout entirely. */
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** The default content type sent with every request unless the caller overrides it. */
+/** The default content type, sent with a string body and with a request that has no body. */
 const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
   "Content-Type": "application/json",
 };
@@ -55,7 +55,11 @@ export interface AuthFetchConfig {
   refreshEndpoint?: string;
   /** The `credentials` mode for every request. Defaults to `'include'` (cookie sessions). */
   credentials?: RequestCredentials;
-  /** Headers merged into every request; per-request headers win. Defaults to a JSON content type. */
+  /**
+   * Headers sent with every request; a `Request` input's headers override them, and `init.headers`
+   * override both. When omitted, a JSON content type goes with a string body or no body, and any
+   * other body names its own.
+   */
   defaultHeaders?: Record<string, string>;
   /** Invoked once when a 401 refresh ultimately fails, so the host can route to sign-in. */
   onSessionExpired?: () => void;
@@ -73,6 +77,11 @@ export interface AuthFetchConfig {
  * and token-lifecycle endpoints never trigger a refresh (loop guard); a failed refresh calls
  * `onSessionExpired` and surfaces the original 401.
  *
+ * A `Request` input keeps its method, headers, body and signal (`init.signal` replaces the
+ * signal); `credentials` comes from `init` or the config, not from the `Request`. A
+ * `ReadableStream` passed as `init.body` can be read only once: its 401 still refreshes the
+ * session, and is then returned without a retry.
+ *
  * @param config - Optional behavior overrides; see {@link AuthFetchConfig}.
  * @returns A reusable {@link AuthFetch}.
  */
@@ -80,36 +89,32 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
   const baseUrl = config.baseUrl ?? "";
   const refreshEndpoint = config.refreshEndpoint ?? DEFAULT_REFRESH_ENDPOINT;
   const credentials = config.credentials ?? "include";
-  const defaultHeaders = config.defaultHeaders ?? { ...DEFAULT_HEADERS };
+  const configuredHeaders = config.defaultHeaders;
+  const defaultHeaders = configuredHeaders ?? { ...DEFAULT_HEADERS };
   const timeout = config.timeout ?? DEFAULT_TIMEOUT_MS;
   const skipSuffixes = buildAuthRefreshSkipSuffixes(config.routePrefix);
   const onSessionExpired = config.onSessionExpired;
 
-  // The shared in-flight refresh. Concurrent 401s read this same promise so the refresh
-  // endpoint is hit at most once per burst (single-flight).
-  let refreshInFlight: Promise<boolean> | null = null;
-
-  const runRefresh = (): Promise<boolean> => {
-    if (refreshInFlight === null) {
-      refreshInFlight = performRefresh(
-        refreshEndpoint,
-        baseUrl,
-        credentials,
-        defaultHeaders,
-      );
-      // Clear the slot once settled so a later 401 burst can refresh again.
-      void refreshInFlight.finally(() => {
-        refreshInFlight = null;
-      });
-    }
-    return refreshInFlight;
-  };
+  // Concurrent 401s share one in-flight refresh, so a burst posts to the endpoint at most once.
+  const runRefresh = singleFlight(() =>
+    performRefresh(refreshEndpoint, baseUrl, credentials, defaultHeaders),
+  );
 
   return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
     const resolvedUrl = resolveUrl(toUrlString(input), baseUrl);
-    const mergedInit = mergeInit(init, credentials, defaultHeaders);
+    const mergedInit = mergeInit(
+      request,
+      init,
+      credentials,
+      configuredHeaders ?? builtInHeaders(request, init?.body),
+    );
+    // A Request's body can be read once, so each send takes a clone. An `init.body` replaces it
+    // unread, and cloning would then reject a Request whose body is already consumed or locked.
+    const target = (): Request | string | undefined =>
+      init?.body == null ? request?.clone() : request;
     const send = (): Promise<Response> =>
-      fetchWithTimeout(resolvedUrl, mergedInit, timeout);
+      fetchWithTimeout(target() ?? resolvedUrl, mergedInit, timeout);
 
     const response = await send();
     if (
@@ -124,7 +129,23 @@ export function createAuthFetch(config: AuthFetchConfig = {}): AuthFetch {
       onSessionExpired?.();
       return response;
     }
-    return send();
+    if (init?.body instanceof ReadableStream) return response;
+    // Awaited so the Request stays held: the caller's abort reaches the retry through it.
+    return await send();
+  };
+}
+
+/** Share one in-flight `run`: callers during it get its promise; it re-arms once settled. */
+function singleFlight(run: () => Promise<boolean>): () => Promise<boolean> {
+  let inFlight: Promise<boolean> | null = null;
+  return () => {
+    if (inFlight === null) {
+      inFlight = run();
+      void inFlight.finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
   };
 }
 
@@ -151,39 +172,64 @@ async function performRefresh(
  * Resolve the refresh endpoint. The default (`/api/auth/client-refresh`) is a same-origin
  * Next route, not a backend path, so an absolute URL or a root-relative same-origin path is
  * used verbatim and must never be rebased onto `baseUrl` (which points at the backend). Only
- * a genuinely-relative path (no leading slash, no scheme) is resolved against `baseUrl`.
+ * a genuinely-relative path (no leading slash, no scheme) is resolved against `baseUrl`;
+ * {@link resolveUrl} already passes an absolute URL through unchanged.
  */
 function resolveRefreshUrl(refreshEndpoint: string, baseUrl: string): string {
-  if (
-    refreshEndpoint.startsWith("/") ||
-    /^[a-z][a-z0-9+.-]*:\/\//i.test(refreshEndpoint)
-  ) {
-    return refreshEndpoint;
-  }
-  return resolveUrl(refreshEndpoint, baseUrl);
+  return refreshEndpoint.startsWith("/")
+    ? refreshEndpoint
+    : resolveUrl(refreshEndpoint, baseUrl);
 }
 
-/** Merge the per-request init with the wrapper defaults; per-request values take precedence. */
+/**
+ * The headers sent when the config names no `defaultHeaders`: the JSON content type for a string
+ * body or no body, and nothing for any other body. `request.body` is `undefined` where the
+ * platform does not expose it, which counts as a body.
+ */
+function builtInHeaders(
+  request: Request | undefined,
+  body: BodyInit | null | undefined,
+): Record<string, string> {
+  const takesJson =
+    body === undefined || body === null
+      ? request === undefined || request.body === null
+      : typeof body === "string";
+  return takesJson ? { ...DEFAULT_HEADERS } : {};
+}
+
+/**
+ * Layer the headers (defaults, then the `Request`, then `init`), and set the credentials mode and
+ * the signal. The `Request`'s own signal goes into the init because what is sent is a clone, and
+ * Node holds a clone's link to that signal only weakly: after a collection an abort is lost.
+ */
 function mergeInit(
+  request: Request | undefined,
   init: RequestInit | undefined,
   credentials: RequestCredentials,
   defaultHeaders: Record<string, string>,
 ): RequestInit {
   const headers = new Headers(defaultHeaders);
-  if (init?.headers) {
-    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-  }
-  return { ...init, credentials: init?.credentials ?? credentials, headers };
+  const override = (value: string, key: string): void => {
+    headers.set(key, value);
+  };
+  request?.headers.forEach(override);
+  new Headers(init?.headers).forEach(override);
+  return {
+    ...init,
+    credentials: init?.credentials ?? credentials,
+    headers,
+    signal: init?.signal === undefined ? request?.signal : init.signal,
+  };
 }
 
 /** Run a `fetch` bounded by an abort timeout; `timeout <= 0` disables the bound. */
 async function fetchWithTimeout(
-  url: string,
+  target: Request | string,
   init: RequestInit,
   timeout: number,
 ): Promise<Response> {
   if (timeout <= 0) {
-    return fetch(url, init);
+    return fetch(target, init);
   }
   const controller = new AbortController();
   const timer = setTimeout(() => {
@@ -191,7 +237,7 @@ async function fetchWithTimeout(
   }, timeout);
   const signal = combineSignals(init.signal, controller.signal);
   try {
-    return await fetch(url, { ...init, signal });
+    return await fetch(target, { ...init, signal });
   } finally {
     clearTimeout(timer);
   }
@@ -226,8 +272,9 @@ function combineSignals(
   if (callerSignal.aborted || timeoutSignal.aborted) {
     controller.abort();
   } else {
-    callerSignal.addEventListener("abort", onAbort, { once: true });
-    timeoutSignal.addEventListener("abort", onAbort, { once: true });
+    // A signal dispatches `abort` at most once, so each listener runs at most once.
+    callerSignal.addEventListener("abort", onAbort);
+    timeoutSignal.addEventListener("abort", onAbort);
   }
   return controller.signal;
 }
@@ -241,7 +288,11 @@ function toUrlString(input: RequestInfo | URL): string {
 
 /** Prepend `baseUrl` to a relative URL; absolute and protocol-relative URLs pass through. */
 function resolveUrl(url: string, baseUrl: string): string {
-  if (baseUrl === "" || /^([a-z][a-z0-9+.-]*:)?\/\//i.test(url)) {
+  if (
+    baseUrl === "" ||
+    url.startsWith("//") ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
+  ) {
     return url;
   }
   return `${trimTrailingSlashes(baseUrl)}/${trimLeadingSlashes(url)}`;
@@ -252,7 +303,8 @@ function isRefreshSkipped(
   url: string,
   skipSuffixes: readonly string[],
 ): boolean {
-  const pathPart = url.split("?")[0]?.split("#")[0] ?? url;
+  const end = url.search(/[?#]/);
+  const pathPart = end === -1 ? url : url.slice(0, end);
   return skipSuffixes.some((suffix) => pathPart.endsWith(suffix));
 }
 
@@ -406,14 +458,13 @@ function jsonPost(payload: unknown): RequestInit {
   return { method: "POST", body: JSON.stringify(payload) };
 }
 
+/** One of the generated default route paths, all under `/auth/`. */
+type AuthRoute = (typeof AUTH_ROUTES)[keyof typeof AUTH_ROUTES];
+
 /** Rebase a default `/auth/...` route path onto a custom mount prefix. */
-function rebaseRoute(routePath: string, routePrefix: string): string {
-  const from = `/${AUTH_ROUTE_PREFIX}`;
-  if (routePrefix === AUTH_ROUTE_PREFIX) return routePath;
-  const to = `/${trimSlashes(routePrefix)}`;
-  return routePath.startsWith(`${from}/`) || routePath === from
-    ? `${to}${routePath.slice(from.length)}`
-    : routePath;
+function rebaseRoute(routePath: AuthRoute, routePrefix: string): string {
+  const defaultMount = `/${AUTH_ROUTE_PREFIX}`;
+  return `/${trimSlashes(routePrefix)}${routePath.slice(defaultMount.length)}`;
 }
 
 /** Throw an {@link AuthClientError} for a non-2xx response; otherwise return it unchanged. */
@@ -430,23 +481,25 @@ async function readJson<T>(response: Response): Promise<T> {
 
 /** Parse the `{ error: { code, message } }` envelope into an {@link AuthClientError}. */
 async function toAuthClientError(response: Response): Promise<AuthClientError> {
-  let body: AuthErrorResponse | undefined;
-  let message = response.statusText || "Request failed";
+  let parsed: unknown;
   try {
-    const parsed: unknown = await response.json();
-    if (isErrorEnvelope(parsed)) {
-      // The wire `code` is an open string; the shared union is forward-compatible and the
-      // thrown error's `.code` is widened to `AuthResponseCode`, so this is a safe narrowing.
-      body = {
-        code: parsed.error.code as AuthErrorCode,
-        message: parsed.error.message,
-      };
-      message = parsed.error.message;
-    }
+    parsed = await response.json();
   } catch {
     // A non-JSON or empty error body leaves only the HTTP status as a signal.
   }
-  return new AuthClientError(message, response.status, body);
+  if (!isErrorEnvelope(parsed)) {
+    return new AuthClientError(
+      response.statusText || "Request failed",
+      response.status,
+    );
+  }
+  // The wire `code` is an open string; the shared union is forward-compatible and the
+  // thrown error's `.code` is widened to `AuthResponseCode`, so this is a safe narrowing.
+  const body: AuthErrorResponse = {
+    code: parsed.error.code as AuthErrorCode,
+    message: parsed.error.message,
+  };
+  return new AuthClientError(body.message, response.status, body);
 }
 
 /** The backend error envelope: `{ error: { code, message, details? } }`. */
@@ -454,11 +507,20 @@ interface AuthErrorEnvelope {
   error: { code: string; message: string; details?: unknown };
 }
 
-/** Type guard for the backend `{ error: { code, message } }` envelope. */
+/** True for a non-null object, whose members can be read without throwing. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Type guard for the backend `{ error: { code, message } }` envelope. It runs outside the body
+ * parser's `try`, so a guard that let a non-object through would throw rather than be swallowed.
+ */
 function isErrorEnvelope(value: unknown): value is AuthErrorEnvelope {
-  if (typeof value !== "object" || value === null) return false;
-  const error = (value as { error?: unknown }).error;
-  if (typeof error !== "object" || error === null) return false;
-  const { code, message } = error as { code?: unknown; message?: unknown };
-  return typeof code === "string" && typeof message === "string";
+  const error = isRecord(value) ? value.error : undefined;
+  return (
+    isRecord(error) &&
+    typeof error.code === "string" &&
+    typeof error.message === "string"
+  );
 }

@@ -36,8 +36,8 @@ Triggered by a `v*.*.*` tag push, or by `workflow_dispatch`. One run at a time
 1. **`verify`** — runs `scripts/check-release-versions.sh "$GITHUB_REF_NAME"`
    (tag = workspace version = every crate = every pin = npm version), then
    `cargo publish --workspace --dry-run`, which packages every crate and rebuilds
-   it from its tarball.
-2. **`crates`** (needs `verify`) — environment `crates-io-publish`; exchanges the
+   it from its tarball. On a branch the tag comparison is left out.
+2. **`crates`** (needs `verify`, tags only) — environment `crates-io-publish`; exchanges the
    job's OIDC token for a short-lived crates.io credential
    (`rust-lang/crates-io-auth-action`) and runs `cargo publish --workspace --no-verify`.
 3. **`npm`** (needs `crates`) — environment `npm-publish`; builds the WASM and the
@@ -49,6 +49,11 @@ Triggered by a `v*.*.*` tag push, or by `workflow_dispatch`. One run at a time
 
 If `crates` succeeds and `npm` fails, the crates are already published and cannot
 be unpublished: both registries are append-only, so the fix is a new version.
+
+Every job starts with `step-security/harden-runner`. `verify` runs it in `block`
+mode with a list of allowed hosts. `crates`, `npm` and `release` run it in `audit`
+mode, which records connections and refuses none: the rehearsal does not run them,
+so no list of their hosts has been proven.
 
 ### What it does not do
 
@@ -73,7 +78,7 @@ they are, that part of the specification describes intent, not behaviour.
 
 ## One-time maintainer setup (not yet done)
 
-1. **Create the two GitHub Environments** the workflow names:
+1. **Before the first tag, create the two GitHub Environments** the workflow names:
    `crates-io-publish` and `npm-publish`, each with required reviewers. They do
    not exist in the repository today. Until they do, a job that names an
    environment creates it unprotected on first use, and a pushed tag publishes
@@ -115,10 +120,15 @@ Nothing is published and there is no release date, so the questions below are op
 6. Approve the `crates-io-publish` and `npm-publish` environments when prompted.
 7. Check the result: the crates on crates.io, the package and its provenance on
    npm, and the GitHub Release body.
+8. After the first publish run in CI, switch `crates`, `npm` and `release` from
+   `audit` to `block`, allowing the endpoints harden-runner observed on that run.
 
 `workflow_dispatch` resumes an interrupted release only when it is run with the
-**tag** selected as the ref. Run on a branch, `GITHUB_REF_NAME` is the branch name
-and `verify` fails the tag check.
+**tag** selected as the ref. Run on a branch, it is a rehearsal: `verify` runs and
+the publishing jobs are skipped.
+
+A change to the allowed hosts of `verify` is proven by that rehearsal:
+`gh workflow run release.yml --ref <branch>`.
 
 ---
 

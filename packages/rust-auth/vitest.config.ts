@@ -41,21 +41,16 @@ export default defineConfig({
     ],
     maxWorkers: "50%",
     minWorkers: 1,
-    /**
-     * A ratchet, not the target. The Rust crates hold 100% lines and functions; this layer is
-     * the laggard, and until it catches up the thresholds are pinned just under what the suite
-     * currently reaches so coverage can only go up. Raise these numbers with the suite — never
-     * lower them to make a change pass.
-     */
+    /** Every file under `src/` is fully covered; never lower a number to make a change pass. */
     coverage: {
       provider: "v8",
       include: ["src/**"],
       reporter: ["text-summary", "html"],
       thresholds: {
-        statements: 86,
-        branches: 78,
-        functions: 90,
-        lines: 88,
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100,
       },
     },
   },

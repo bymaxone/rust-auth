@@ -3,8 +3,9 @@ name: Release
 # Tag-driven release. One tag publishes both halves of this library: the eight
 # crates to crates.io and `@bymax-one/rust-auth` to npm. They are one product —
 # the npm package speaks the wire contract the crates implement — so they carry
-# one version and ship together. `workflow_dispatch` is kept so an interrupted
-# release can be resumed from the Actions tab.
+# one version and ship together. `workflow_dispatch` on a tag resumes an
+# interrupted release from the Actions tab. On a branch it is a rehearsal: only
+# `verify` runs, and nothing is published.
 on:
   workflow_dispatch:
   push:
@@ -27,6 +28,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Harden the runner
+        # Every host this job may reach; the agent refuses the rest. A dispatch on a
+        # branch runs this job alone, which is how a change to the list is proven.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.githubapp.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            static.rust-lang.org:443
+            crates.io:443
+            index.crates.io:443
+            static.crates.io:443
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +62,13 @@ jobs:
         # The workspace pins its own crates exactly (`=x.y.z`), so one stale pin
         # publishes a crate that cannot resolve its sibling. The script checks the
         # workspace version, every publishable crate, every internal pin and the npm
-        # package against each other and against the tag.
-        run: bash scripts/check-release-versions.sh "$GITHUB_REF_NAME"
+        # package against each other and, on a tag, against the tag.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bash scripts/check-release-versions.sh "$GITHUB_REF_NAME"
+          else
+            bash scripts/check-release-versions.sh
+          fi
 
       - name: Package every crate as crates.io would
         # `--dry-run` packages each crate and rebuilds it from the resulting tarball,
@@ -58,6 +81,9 @@ jobs:
   crates:
     name: Publish crates to crates.io
     needs: verify
+    # Publishing needs a tag. `npm` and `release` need this job, so they are
+    # skipped with it.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -74,6 +100,13 @@ jobs:
       id-token: write
 
     steps:
+      - name: Harden the runner
+        # Records outbound connections and refuses none: the rehearsal does not run
+        # this job, so no list of its hosts has been proven.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -91,10 +124,12 @@ jobs:
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish
-        # `--no-verify`: the `verify` job above already packaged and rebuilt every
-        # crate from its tarball. Repeating it here would cost the same minutes to
-        # learn the same thing, and this job's window is the 30 minutes the token
-        # lives.
+        # `--no-verify` keeps third-party build code away from the registry token. Cargo's
+        # verification build runs build scripts with this step's environment: measured, a
+        # dependency's `build.rs` run by `cargo package` sees `CARGO_REGISTRY_TOKEN`. The
+        # `verify` job rebuilds every crate from its tarball with no credential
+        # (`cargo publish --workspace --dry-run`).
+        # https://doc.rust-lang.org/cargo/commands/cargo-publish.html
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --workspace --no-verify
@@ -114,6 +149,13 @@ jobs:
       id-token: write
 
     steps:
+      - name: Harden the runner
+        # Records outbound connections and refuses none: the rehearsal does not run
+        # this job, so no list of its hosts has been proven.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -127,7 +169,7 @@ jobs:
           rustflags: "-D warnings"
           target: wasm32-unknown-unknown
 
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: wasm-pack
 
@@ -173,6 +215,13 @@ jobs:
       contents: write
 
     steps:
+      - name: Harden the runner
+        # Records outbound connections and refuses none: the rehearsal does not run
+        # this job, so no list of its hosts has been proven.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

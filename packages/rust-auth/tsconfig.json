@@ -10,6 +10,8 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "esModuleInterop": true,
+    // On because next's own declaration files do not compile with it off (13 errors).
+    // https://www.typescriptlang.org/tsconfig/skipLibCheck.html
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "declaration": true,
