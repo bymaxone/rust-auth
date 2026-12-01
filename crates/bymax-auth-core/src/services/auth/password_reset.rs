@@ -602,9 +602,9 @@ impl AuthEngine {
     /// binding makes the first completed rotation, reset or authenticated change, invalidate
     /// all of them.
     ///
-    /// An empty stored fingerprint means the proof predates the binding (a rolling deploy, or a
-    /// sibling implementation that has not taken this change) and is accepted: refusing those
-    /// would break every reset in flight for a window this narrow.
+    /// An empty stored fingerprint is the binding of an account that had no password when the
+    /// proof was minted, and is accepted. A record with no fingerprint at all never gets here:
+    /// the store answers it as an unknown token.
     async fn assert_proof_still_bound(&self, context: &ResetContext) -> Result<(), AuthError> {
         if context.password_fingerprint.is_empty() {
             return Ok(());

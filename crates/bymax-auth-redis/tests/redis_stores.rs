@@ -15,6 +15,8 @@ mod common;
 mod email_change_record;
 #[path = "redis_stores/family_race.rs"]
 mod family_race;
+#[path = "redis_stores/fingerprint_required.rs"]
+mod fingerprint_required;
 #[path = "redis_stores/grace_successor.rs"]
 mod grace_successor;
 #[path = "redis_stores/logout_pending.rs"]

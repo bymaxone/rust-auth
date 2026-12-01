@@ -247,10 +247,9 @@ impl AuthEngine {
 
 /// Refuse a token whose binding no longer matches the account's password.
 ///
-/// An empty stored fingerprint means the token predates the binding — a rolling deploy, or a
-/// sibling implementation that has not taken this change — and is accepted, exactly as the
-/// reset flow accepts one: refusing them would break every change in flight for a window this
-/// narrow.
+/// An empty stored fingerprint is the binding of an account that had no password when the
+/// token was minted, and is accepted exactly as the reset flow accepts one. A record with no
+/// fingerprint at all never gets here: the store answers it as an unknown token.
 fn assert_still_bound(context: &EmailChangeContext, user: &AuthUser) -> Result<(), AuthError> {
     if context.password_fingerprint.is_empty() {
         return Ok(());
@@ -720,11 +719,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_token_carrying_no_binding_is_accepted() {
-        // An absent fingerprint reads as "no binding", not as "binding failed". It is what a
-        // sibling implementation that has not taken this change writes, and refusing it would
-        // break every change in flight across a rolling deploy — a window this narrow is not
-        // worth an outage. The binding still holds whenever the field is present.
+    async fn a_token_carrying_an_empty_fingerprint_is_accepted() {
+        // The empty string is what a request writes for an account with no password, so it is a
+        // binding to read, not a failed one.
         let Some(h) = setup() else { unreachable!() };
         let id = h.seed(SeedUser::active("old@example.com", "right")).await;
         let token = "e".repeat(64);

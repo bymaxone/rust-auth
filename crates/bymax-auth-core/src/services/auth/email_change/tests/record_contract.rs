@@ -3,7 +3,7 @@
 //!
 //! The record carries exactly the fields the contract names, a requested change stores the
 //! address already normalized and the fingerprint the contract defines, and a record without the
-//! fingerprint reads as unbound and still confirms. The key the contract gives the record is the
+//! fingerprint, or with one that is not a string, does not deserialize. The key the contract gives the record is the
 //! Redis store's, and is asserted against a real Redis in that crate's suite.
 
 use std::collections::BTreeSet;
@@ -130,26 +130,27 @@ async fn an_account_without_a_password_fingerprints_as_the_empty_string() {
     assert!(matches!(created, Ok(ref user) if password_fingerprint(user).is_empty()));
 }
 
-#[tokio::test]
-async fn a_record_without_the_fingerprint_reads_as_unbound_and_confirms() {
-    // The contract: an ABSENT `passwordFingerprint` is read as no binding and accepted, so a
-    // record written by a build that does not bind still confirms.
+#[test]
+fn a_record_without_a_string_fingerprint_does_not_deserialize() {
+    // The field is required: a record that omits it, or carries anything but a string, is not a
+    // context at all, so no token is read as unbound. The empty string is a binding.
     assert!(contract_fields().contains("passwordFingerprint"));
-    let Some(h) = setup() else { unreachable!() };
-    let id = h.seed(SeedUser::active("old@example.com", "right")).await;
-    let mut record = serde_json::to_value(context(&id, "moved@example.com")).unwrap_or_default();
-    if let Some(map) = record.as_object_mut() {
-        map.remove("passwordFingerprint");
+    let bound = serde_json::to_value(context("u1", "moved@example.com")).unwrap_or_default();
+    let with = |fingerprint: Option<Value>| {
+        let mut record = bound.clone();
+        if let Some(map) = record.as_object_mut() {
+            map.remove("passwordFingerprint");
+            if let Some(value) = fingerprint {
+                map.insert("passwordFingerprint".to_owned(), value);
+            }
+        }
+        serde_json::from_value::<EmailChangeContext>(record)
+    };
+    for unbound in [None, Some(Value::Null), Some(serde_json::json!(7))] {
+        assert!(with(unbound.clone()).is_err(), "{unbound:?}");
     }
-    let parsed = serde_json::from_value::<EmailChangeContext>(record).ok();
-    assert!(matches!(parsed, Some(ref c) if c.password_fingerprint.is_empty()));
-    let token = "a".repeat(64);
-    let Some(parsed) = parsed else { unreachable!() };
-    let stored = h.stores.put_email_change(&token, &parsed, 600).await;
-    assert!(stored.is_ok());
-    assert!(h.engine.confirm_email_change(&token).await.is_ok());
-    assert_eq!(
-        stored_email(&h, &id).await.as_deref(),
-        Some("moved@example.com")
-    );
+    assert!(matches!(
+        with(Some(serde_json::json!(""))),
+        Ok(ref c) if c.password_fingerprint.is_empty()
+    ));
 }
