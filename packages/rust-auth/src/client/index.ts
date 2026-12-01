@@ -172,16 +172,13 @@ async function performRefresh(
  * Resolve the refresh endpoint. The default (`/api/auth/client-refresh`) is a same-origin
  * Next route, not a backend path, so an absolute URL or a root-relative same-origin path is
  * used verbatim and must never be rebased onto `baseUrl` (which points at the backend). Only
- * a genuinely-relative path (no leading slash, no scheme) is resolved against `baseUrl`.
+ * a genuinely-relative path (no leading slash, no scheme) is resolved against `baseUrl`;
+ * {@link resolveUrl} already passes an absolute URL through unchanged.
  */
 function resolveRefreshUrl(refreshEndpoint: string, baseUrl: string): string {
-  if (
-    refreshEndpoint.startsWith("/") ||
-    /^[a-z][a-z0-9+.-]*:\/\//i.test(refreshEndpoint)
-  ) {
-    return refreshEndpoint;
-  }
-  return resolveUrl(refreshEndpoint, baseUrl);
+  return refreshEndpoint.startsWith("/")
+    ? refreshEndpoint
+    : resolveUrl(refreshEndpoint, baseUrl);
 }
 
 /**
@@ -275,8 +272,9 @@ function combineSignals(
   if (callerSignal.aborted || timeoutSignal.aborted) {
     controller.abort();
   } else {
-    callerSignal.addEventListener("abort", onAbort, { once: true });
-    timeoutSignal.addEventListener("abort", onAbort, { once: true });
+    // A signal dispatches `abort` at most once, so each listener runs at most once.
+    callerSignal.addEventListener("abort", onAbort);
+    timeoutSignal.addEventListener("abort", onAbort);
   }
   return controller.signal;
 }
@@ -305,7 +303,8 @@ function isRefreshSkipped(
   url: string,
   skipSuffixes: readonly string[],
 ): boolean {
-  const pathPart = url.replace(/[?#].*$/s, "");
+  const end = url.search(/[?#]/);
+  const pathPart = end === -1 ? url : url.slice(0, end);
   return skipSuffixes.some((suffix) => pathPart.endsWith(suffix));
 }
 
@@ -482,23 +481,25 @@ async function readJson<T>(response: Response): Promise<T> {
 
 /** Parse the `{ error: { code, message } }` envelope into an {@link AuthClientError}. */
 async function toAuthClientError(response: Response): Promise<AuthClientError> {
-  let body: AuthErrorResponse | undefined;
-  let message = response.statusText || "Request failed";
+  let parsed: unknown;
   try {
-    const parsed: unknown = await response.json();
-    if (isErrorEnvelope(parsed)) {
-      // The wire `code` is an open string; the shared union is forward-compatible and the
-      // thrown error's `.code` is widened to `AuthResponseCode`, so this is a safe narrowing.
-      body = {
-        code: parsed.error.code as AuthErrorCode,
-        message: parsed.error.message,
-      };
-      message = parsed.error.message;
-    }
+    parsed = await response.json();
   } catch {
     // A non-JSON or empty error body leaves only the HTTP status as a signal.
   }
-  return new AuthClientError(message, response.status, body);
+  if (!isErrorEnvelope(parsed)) {
+    return new AuthClientError(
+      response.statusText || "Request failed",
+      response.status,
+    );
+  }
+  // The wire `code` is an open string; the shared union is forward-compatible and the
+  // thrown error's `.code` is widened to `AuthResponseCode`, so this is a safe narrowing.
+  const body: AuthErrorResponse = {
+    code: parsed.error.code as AuthErrorCode,
+    message: parsed.error.message,
+  };
+  return new AuthClientError(body.message, response.status, body);
 }
 
 /** The backend error envelope: `{ error: { code, message, details? } }`. */
@@ -506,11 +507,20 @@ interface AuthErrorEnvelope {
   error: { code: string; message: string; details?: unknown };
 }
 
-/** Type guard for the backend `{ error: { code, message } }` envelope. */
+/** True for a non-null object, whose members can be read without throwing. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Type guard for the backend `{ error: { code, message } }` envelope. It runs outside the body
+ * parser's `try`, so a guard that let a non-object through would throw rather than be swallowed.
+ */
 function isErrorEnvelope(value: unknown): value is AuthErrorEnvelope {
-  if (typeof value !== "object" || value === null) return false;
-  const error = (value as { error?: unknown }).error;
-  if (typeof error !== "object" || error === null) return false;
-  const { code, message } = error as { code?: unknown; message?: unknown };
-  return typeof code === "string" && typeof message === "string";
+  const error = isRecord(value) ? value.error : undefined;
+  return (
+    isRecord(error) &&
+    typeof error.code === "string" &&
+    typeof error.message === "string"
+  );
 }
