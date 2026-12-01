@@ -48,7 +48,7 @@ describe("createLogoutHandler — the cleared cookies", () => {
 });
 
 describe("createLogoutHandler — Sec-Fetch-Site", () => {
-  // A user-initiated navigation and the app calling itself are both same-site.
+  // Only a user-initiated navigation (none) and the app calling itself (same-origin) are admitted.
   it.each(["none", "same-origin"])("admits %s", async (fetchSite) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 200 })));
 
@@ -57,7 +57,8 @@ describe("createLogoutHandler — Sec-Fetch-Site", () => {
     expect(response.status).toBe(200);
   });
 
-  // A cross-site caller gets a bare, uncacheable 403 that clears nothing.
+  // Every other caller, same-site (another origin on the same registrable domain) included, gets
+  // a bare, uncacheable 403 that clears nothing.
   it.each(["cross-site", "same-site"])("refuses %s without caching", async (fetchSite) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 200 })));
 
