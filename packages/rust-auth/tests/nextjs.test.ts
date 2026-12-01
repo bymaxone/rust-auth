@@ -15,7 +15,12 @@ import {
   isTokenExpired,
   verifyJwtToken,
 } from "../src/nextjs/jwt";
-import { createAuthProxy, isBackgroundRequest, resolveSafeDestination } from "../src/nextjs/proxy";
+import {
+  createAuthProxy,
+  isBackgroundRequest,
+  resolveSafeDestination,
+  toSameOriginPath,
+} from "../src/nextjs/proxy";
 
 /** The shared HS256 secret used to sign and verify test tokens (server == edge). */
 const SECRET = "an-edge-test-hs256-secret-key-0123456789";
@@ -635,5 +640,17 @@ describe("createAuthProxy — redirects stay on the request's own origin", () =>
 
     expect(new URL(location).pathname).toBe("/signin");
     expect(new URL(location).hash).toBe("#form");
+  });
+});
+
+describe("toSameOriginPath — control characters", () => {
+  // The refused set is U+0000 to U+001F and U+007F; these are its ends and the header splitters.
+  it.each([0x00, 0x09, 0x0a, 0x0d, 0x1f, 0x7f])("refuses a path holding code %i", (code) => {
+    expect(toSameOriginPath(`/a${String.fromCharCode(code)}b`)).toBe("/");
+  });
+
+  // The neighbours of the refused set, and a character outside the basic plane, pass unchanged.
+  it.each(["/a b", "/a~b", "/a\u0080b", "/a\u{1f600}b"])("keeps %j", (path) => {
+    expect(toSameOriginPath(path)).toBe(path);
   });
 });

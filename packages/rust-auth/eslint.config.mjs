@@ -17,27 +17,4 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   security.configs.recommended,
-  {
-    files: ["src/**/*.ts", "src/**/*.tsx"],
-    rules: {
-      // The generated detection-of-object-injection rule is noisy on typed record
-      // access where the key space is a known string-literal union; the type system
-      // already constrains those keys, so it is reported as a warning, not an error.
-      "security/detect-object-injection": "off",
-      // The scheme-detection regex in the client URL resolver is fully anchored and
-      // linear (a single optional group followed by `//`); the plugin's heuristic
-      // flags it as a false positive. The matched input is the consumer's own
-      // baseUrl/path, never untrusted network data.
-      "security/detect-unsafe-regex": "off",
-    },
-  },
-  {
-    // The test suite legitimately constructs forged tokens and uses non-null casts to
-    // exercise failure paths; relax the strictest rules there without disabling them
-    // for the shipped source.
-    files: ["tests/**/*.ts", "tests/**/*.tsx", "src/**/*.test.ts", "src/**/*.test.tsx"],
-    rules: {
-      "@typescript-eslint/no-non-null-assertion": "off",
-    },
-  },
 );

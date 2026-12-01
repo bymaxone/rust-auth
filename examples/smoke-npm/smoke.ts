@@ -64,7 +64,7 @@ async function loadWasm(): Promise<{
   const pkgRoot = dirname(dirname(dirname(sharedEntry)));
   const wasmDir = join(pkgRoot, "wasm");
   const wrapperPath = join(wasmDir, "bymax_auth_wasm_bg.js");
-  const bg = (await import(wrapperPath)) as {
+  const bg = (await import(wrapperPath)) as WebAssembly.ModuleImports & {
     __wbg_set_wasm: (exports: unknown) => void;
     verify_jwt_hs256: (token: string, secret: string, leeway?: bigint | null) => string | undefined;
   };
@@ -73,7 +73,7 @@ async function loadWasm(): Promise<{
   const wasmModule = new WebAssembly.Module(wasmBytes);
   const imports: WebAssembly.Imports = {};
   for (const descriptor of WebAssembly.Module.imports(wasmModule)) {
-    imports[descriptor.module] = bg as unknown as WebAssembly.ModuleImports;
+    imports[descriptor.module] = bg;
   }
   const instance = new WebAssembly.Instance(wasmModule, imports);
   bg.__wbg_set_wasm(instance.exports);

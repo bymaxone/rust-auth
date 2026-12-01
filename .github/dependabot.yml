@@ -15,6 +15,10 @@ updates:
     ignore:
       - dependency-name: "zeroize"
         versions: ["= 1.9.2"]
+      # A new minor of a 0.x crate is semver-breaking, so sha2 0.11 is a dependency migration,
+      # and those are taken in 2.0. Other release lines are still proposed.
+      - dependency-name: "sha2"
+        versions: [">= 0.11.0, < 0.12.0"]
 
   # The example workspace has its own committed Cargo.lock, separate from the root one.
   - package-ecosystem: cargo
@@ -55,15 +59,11 @@ updates:
           - "minor"
           - "patch"
       # `agents-sync.yml` is the one Bymax reusable a caller pins to a commit: it is handed the sync
-      # App's private key. This group moves that SHA in a pull request of its own, to the newest
-      # release of the same major. The other Bymax reusables stay on `@v1`, which is left alone.
+      # App's private key. This group moves that SHA in a pull request of its own. The other Bymax
+      # reusables stay on `@v1`.
       bymax-agents-sync:
         patterns:
           - "bymaxone/.github/.github/workflows/agents-sync.yml"
-    ignore:
-      # A new major is a deliberate migration, never an automatic bump.
-      - dependency-name: "bymaxone/.github*"
-        update-types: ["version-update:semver-major"]
 
   # Node dev-tooling (husky / commitlint) from the root package.json + committed lockfile.
   - package-ecosystem: npm

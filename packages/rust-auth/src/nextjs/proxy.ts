@@ -246,9 +246,13 @@ function handleUnauthenticated(
   return redirectToLogin(request, config.loginPath, "expired");
 }
 
-/** Control characters that must never reach a header value: a raw CR or LF splits the response. */
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const FORBIDDEN_IN_PATH = /[\u0000-\u001f\u007f]/;
+/**
+ * Whether `path` holds a control character (U+0000 to U+001F, or U+007F). None may reach a header
+ * value: a raw CR or LF splits the response.
+ */
+function holdsControlCharacter(path: string): boolean {
+  return Array.from(path).some((char) => char < " " || char === "\u007f");
+}
 
 /**
  * Reduce `path` to something that can only ever name a location on this origin.
@@ -269,7 +273,7 @@ const FORBIDDEN_IN_PATH = /[\u0000-\u001f\u007f]/;
 export function toSameOriginPath(path: string): string {
   if (!path.startsWith("/")) return "/";
   if (path.startsWith("//") || path.startsWith("/\\")) return "/";
-  if (FORBIDDEN_IN_PATH.test(path)) return "/";
+  if (holdsControlCharacter(path)) return "/";
   return path;
 }
 
@@ -511,7 +515,6 @@ export function parseSetCookieHeader(raw: string): ParsedSetCookie {
   const eq = pair.indexOf("=");
   if (eq <= 0) return { name: "" };
   const name = pair.slice(0, eq).trim();
-  if (name === "") return { name: "" };
 
   const parsed: ParsedSetCookie = { name, value: pair.slice(eq + 1).trim() };
   for (const attribute of segments.slice(1)) {
