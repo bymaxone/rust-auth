@@ -387,3 +387,75 @@ async fn revoking_a_session_whose_family_cannot_be_removed_fails_and_writes_no_e
     assert!(revoked.is_err(), "{revoked:?}");
     assert_eq!(entry(&h, &sid), None);
 }
+
+#[tokio::test]
+async fn a_revoke_that_removed_the_session_but_not_its_family_advances_the_epoch() {
+    let Some((h, auth, sid)) = with_session().await else { unreachable!() };
+    let hash = refresh_hash(&auth.refresh_token);
+    h.stores.fail_next_family_removals(1);
+    let revoked = h
+        .engine
+        .sessions()
+        .revoke_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(revoked.is_err(), "{revoked:?}");
+    assert_eq!(entry(&h, &sid), None);
+    assert_eq!(epoch(&h, &auth.user.id).await, 1);
+
+    let retried = h
+        .engine
+        .sessions()
+        .revoke_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(
+        matches!(retried, Err(AuthError::SessionNotFound)),
+        "{retried:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_revoke_whose_entry_cannot_be_written_advances_the_epoch() {
+    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+    let hash = refresh_hash(&auth.refresh_token);
+    h.stores.fail_next_session_access_writes(1);
+    let revoked = h
+        .engine
+        .revoke_user_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(
+        matches!(revoked, Err(AuthError::Internal(_))),
+        "{revoked:?}"
+    );
+    assert_eq!(epoch(&h, &auth.user.id).await, 1);
+}
+
+#[tokio::test]
+async fn a_revoke_whose_epoch_fallback_fails_returns_the_original_failure() {
+    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+    let hash = refresh_hash(&auth.refresh_token);
+    h.stores.fail_next_session_access_writes(1);
+    h.stores.fail_next_epoch_bumps(1);
+    let revoked = h
+        .engine
+        .revoke_user_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(
+        matches!(revoked, Err(AuthError::Internal(_))),
+        "{revoked:?}"
+    );
+    assert_eq!(epoch(&h, &auth.user.id).await, 0);
+}
+
+#[tokio::test]
+async fn a_revoke_that_could_not_remove_the_session_leaves_the_epoch() {
+    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+    let hash = refresh_hash(&auth.refresh_token);
+    h.stores.fail_next_cleanup_writes(1);
+    let revoked = h
+        .engine
+        .sessions()
+        .revoke_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(revoked.is_err(), "{revoked:?}");
+    assert_eq!(epoch(&h, &auth.user.id).await, 0);
+}
