@@ -147,6 +147,18 @@ describe("useAuth — a logout failure that is not a refusal", () => {
 
     expect(client.getMe).toHaveBeenCalledTimes(1);
   });
+
+  // A refusal starts at 400: a status just below it is not looked behind.
+  it("rejects without revalidating when the status is below 400", async () => {
+    const client = fakeClient();
+    client.logout.mockRejectedValue({ status: 399 });
+    const hook = mount({ client });
+    await settle();
+
+    await act(() => expect(hook.result.current.auth.logout()).rejects.toEqual({ status: 399 }));
+
+    expect(client.getMe).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AuthProvider — a re-render with new props", () => {
