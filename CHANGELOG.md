@@ -19,6 +19,8 @@ marked BREAKING, never signalled by the number.
 
 - **A revocation that removed the session but could not end the rest of its sign-in advances the account's token epoch.** The session is gone, so a retry answers `session_not_found` and could not reach its access tokens; the epoch now stops them before they expire. The failure is still answered. If the epoch bump fails too, `RUST_AUTH_SESSION_ACCESS_NOT_ENDED` is logged at error. **Apply:** none.
 
+- **Behaviour change: revoking a session whose record cannot be read fails and leaves the session in place.** The record was read as naming no family, so the session alone was removed and the call succeeded. The rest of its sign-in stayed live and could keep refreshing, and `SessionService::revoke_session` left that session's access tokens accepted until they expired. Both revocations now answer the store failure before removing anything, and a retry ends the whole sign-in. `AuthEngine::revoke_user_session` no longer advances the token epoch on that path; it still does for a record that names no family. nest-auth already fails both revocations this way. Eviction past the session limit keeps such a session, logs `RUST_AUTH_SESSION_EVICTION_FAILED`, and the sign-in that triggered it still succeeds. **Apply:** treat a store error from a single-session revocation as retryable.
+
 - **A replayed refresh token names the family's owner when a rotation lands during the read.** If every member read rotated before its record was read, no owner was found, so the owner's session index was not pruned and the reuse hook got no user id. The Redis store now reads the family again. **Apply:** none.
 
 ### Added: the `access.denied` workspace event

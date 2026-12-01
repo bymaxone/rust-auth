@@ -325,15 +325,16 @@ impl SessionService {
     /// Remove one session of `subject`, ownership-checked, and then the rest of its sign-in,
     /// access tokens included. The family is read first, from the record the removal deletes, and
     /// used only once the removal has shown the session to be the subject's. A record naming no
-    /// family ends alone. Every hash this removes is appended to `removed`, also when a later
-    /// step fails.
+    /// family ends alone. A record that cannot be read ends nothing: the failure is returned
+    /// before the removal, so a retry can still find the family. Every hash this removes is
+    /// appended to `removed`, also when a later step fails.
     async fn end_session(
         &self,
         subject: &str,
         session_hash: &str,
         removed: &mut Vec<String>,
     ) -> Result<bool, AuthError> {
-        let family = self.family_of(session_hash).await;
+        let family = self.family_of(session_hash).await?;
         self.store
             .revoke_session(SessionKind::Dashboard, subject, session_hash)
             .await?;
@@ -354,27 +355,28 @@ impl SessionService {
         Ok(true)
     }
 
-    /// The family a session's record names, in the form a token's `sid` carries. A record that
-    /// cannot be read names none, and does not stop the session from being removed.
-    async fn family_of(&self, session_hash: &str) -> Option<String> {
-        match self
+    /// The family a session's record names, in the form a token's `sid` carries; `None` for an
+    /// absent record or one naming no family.
+    ///
+    /// # Errors
+    ///
+    /// The store's [`AuthError`] when the record cannot be read: without the family the rest of
+    /// the sign-in could not be ended, so the session is not removed either.
+    async fn family_of(&self, session_hash: &str) -> Result<Option<String>, AuthError> {
+        let record = self
             .store
             .find_session(SessionKind::Dashboard, session_hash)
             .await
-        {
-            Ok(record) => record.and_then(|record| {
-                crate::services::session_id(&record.family_id).map(str::to_owned)
-            }),
-            Err(error) => {
-                let cause = crate::services::failure_cause(&error);
+            .inspect_err(|error| {
+                let cause = crate::services::failure_cause(error);
                 tracing::warn!(
                     event = "RUST_AUTH_SESSION_FAMILY_UNREAD",
                     cause,
                     "sessions: the ended session's family could not be read"
                 );
-                None
-            }
-        }
+            })?;
+        Ok(record
+            .and_then(|record| crate::services::session_id(&record.family_id).map(str::to_owned)))
     }
 
     /// The hash of the live session a presented refresh-token hash stands for.

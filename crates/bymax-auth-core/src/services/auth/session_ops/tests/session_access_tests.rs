@@ -213,18 +213,59 @@ async fn revoking_a_session_whose_entry_cannot_be_written_fails() {
     );
 }
 
+/// Revoke the session behind `raw` through the engine (`true`) or the session service (`false`).
+async fn revoke(h: &Harness, user_id: &str, raw: &str, engine: bool) -> Result<(), AuthError> {
+    let hash = refresh_hash(raw);
+    if engine {
+        h.engine.revoke_user_session("t1", user_id, &hash).await
+    } else {
+        h.engine
+            .sessions()
+            .revoke_session("t1", user_id, &hash)
+            .await
+    }
+}
+
 #[tokio::test]
-async fn revoking_a_session_whose_record_cannot_be_read_bumps_the_epoch_instead() {
-    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
-    let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_session_lookups(1);
-    let revoked = h
-        .engine
-        .revoke_user_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(revoked.is_ok());
-    assert_eq!(h.stores.ended_session_count(), 0);
-    assert_eq!(epoch(&h, &auth.user.id).await, 1);
+async fn revoking_a_session_whose_record_cannot_be_read_fails_and_leaves_it_in_place() {
+    for engine in [true, false] {
+        let Some((h, auth, sid)) = with_session().await else { unreachable!() };
+        let Some((one, _other)) = two_sessions(&h, &auth).await else { unreachable!() };
+        h.stores.fail_next_session_lookups(1);
+        let revoked = revoke(&h, &auth.user.id, &one, engine).await;
+        assert!(
+            matches!(
+                &revoked,
+                Err(AuthError::Internal(cause))
+                    if cause.to_string() == "forced session lookup failure"
+            ),
+            "engine={engine} {revoked:?}"
+        );
+        let store: &dyn SessionStore = h.stores.as_ref();
+        let kept = store.find_session(KIND, &refresh_hash(&one)).await;
+        assert!(matches!(kept, Ok(Some(_))), "engine={engine} {kept:?}");
+        assert_eq!(epoch(&h, &auth.user.id).await, 0, "engine={engine}");
+        assert_eq!(entry(&h, &sid), None, "engine={engine}");
+    }
+}
+
+#[tokio::test]
+async fn a_retry_after_an_unread_record_ends_the_whole_sign_in() {
+    for engine in [true, false] {
+        let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+        let Some((one, other)) = two_sessions(&h, &auth).await else { unreachable!() };
+        h.stores.fail_next_session_lookups(1);
+        assert!(revoke(&h, &auth.user.id, &one, engine).await.is_err());
+
+        let retried = revoke(&h, &auth.user.id, &one, engine).await;
+        assert!(retried.is_ok(), "engine={engine} {retried:?}");
+        assert!(refuses_refresh(&h, &other).await, "engine={engine}");
+        let verified = h.engine.tokens().verify_access(&auth.access_token).await;
+        assert!(
+            matches!(verified, Err(AuthError::TokenRevoked)),
+            "engine={engine} {verified:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -362,6 +403,43 @@ async fn an_eviction_past_the_cap_ends_every_session_of_the_evicted_sign_in() {
     assert!(refuses_refresh(&h, &one).await);
     assert!(refuses_refresh(&h, &other).await);
     assert_eq!(h.stores.ended_session_count(), 1);
+}
+
+/// The live sessions of the `t1` account `user_id` names.
+async fn live_sessions(h: &Harness, user_id: &str) -> usize {
+    let subject = h.engine.session_subject(KIND, Some("t1"), user_id);
+    let store: &dyn SessionStore = h.stores.as_ref();
+    store
+        .list_sessions(KIND, &subject)
+        .await
+        .map_or(usize::MAX, |listed| listed.len())
+}
+
+#[tokio::test]
+async fn an_eviction_whose_victim_cannot_be_read_keeps_it_and_the_next_sign_in_evicts_it() {
+    let tune = |cfg: &mut crate::config::AuthConfig| {
+        cfg.sessions.enabled = true;
+        cfg.sessions.default_max_sessions = 2;
+    };
+    let Some((h, auth)) = signed_in_with(None, tune).await else { unreachable!() };
+    let Some((one, other)) = two_sessions(&h, &auth).await else { unreachable!() };
+    h.stores.fail_next_session_lookups(1);
+    let second = h
+        .engine
+        .login(login_input("out@example.com", "pw"), &ctx())
+        .await;
+    assert!(matches!(second, Ok(LoginResult::Success(_))));
+    assert_eq!(live_sessions(&h, &auth.user.id).await, 3);
+    assert_eq!(h.stores.ended_session_count(), 0);
+
+    let third = h
+        .engine
+        .login(login_input("out@example.com", "pw"), &ctx())
+        .await;
+    assert!(matches!(third, Ok(LoginResult::Success(_))));
+    assert!(refuses_refresh(&h, &one).await);
+    assert!(refuses_refresh(&h, &other).await);
+    assert_eq!(live_sessions(&h, &auth.user.id).await, 2);
 }
 
 #[tokio::test]

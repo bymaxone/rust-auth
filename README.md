@@ -909,7 +909,7 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_SESSION_ACCESS_NOT_ENDED` | error | A revoked session's sign-in could not be ended and the token-epoch fallback failed too; its access tokens live until they expire |
 | `RUST_AUTH_SESSION_CAP_NOT_ENFORCED` | warn | The session cap could not be enforced |
 | `RUST_AUTH_SESSION_EVICTION_FAILED` | warn | Evicting an over-cap session failed |
-| `RUST_AUTH_SESSION_FAMILY_UNREAD` | warn | The family of a session being ended could not be read |
+| `RUST_AUTH_SESSION_FAMILY_UNREAD` | warn | The family of a session being ended could not be read; the session is left in place |
 | `RUST_AUTH_SESSION_PRUNE_FAILED` | warn | Removing dead entries from the session index failed; the next listing retries |
 | `RUST_AUTH_SIDE_EFFECT_FAILED` | warn | A detached side effect returned an error, which is ignored |
 | `RUST_AUTH_SIDE_EFFECT_TIMEOUT` | warn | A detached side effect exceeded its timeout ceiling and is ignored |
