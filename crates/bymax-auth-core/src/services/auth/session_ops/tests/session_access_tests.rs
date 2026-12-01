@@ -440,7 +440,11 @@ async fn a_revoke_whose_epoch_fallback_fails_returns_the_original_failure() {
         .revoke_user_session("t1", &auth.user.id, &hash)
         .await;
     assert!(
-        matches!(revoked, Err(AuthError::Internal(_))),
+        matches!(
+            &revoked,
+            Err(AuthError::Internal(cause))
+                if cause.to_string() == "forced session access write failure"
+        ),
         "{revoked:?}"
     );
     assert_eq!(epoch(&h, &auth.user.id).await, 0);
