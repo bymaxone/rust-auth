@@ -335,7 +335,7 @@ export function createLogoutHandler(
       return logoutFailed(backendResponse.status, AUTH_ERROR_CODES.INTERNAL);
     }
 
-    const response = NextResponse.json({ ok: true }, { status: 200 });
+    const response = NextResponse.json({ ok: true });
     clearSessionCookies(
       response,
       resolved.cookieDomain,
