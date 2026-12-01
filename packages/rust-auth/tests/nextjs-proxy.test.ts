@@ -90,6 +90,18 @@ describe("createAuthProxy — silent-refresh bounces", () => {
     expect(target.searchParams.get("_r")).toBe(next);
   });
 
+  // A count too long to parse to a finite number is junk as well, not an exhausted ceiling.
+  it("turns an incoming count that parses to Infinity into 1", async () => {
+    const { proxy } = createAuthProxy({});
+
+    const target = location(
+      await proxy(withSessionHint(`https://app.test/r?_r=${"9".repeat(400)}`)),
+    );
+
+    expect(target.pathname).toBe("/api/auth/silent-refresh");
+    expect(target.searchParams.get("_r")).toBe("1");
+  });
+
   // At the ceiling the proxy stops trying to recover, which breaks a refresh loop.
   it("goes to sign-in once the bounce ceiling is reached", async () => {
     const { proxy } = createAuthProxy({ maxRedirects: 2 });
