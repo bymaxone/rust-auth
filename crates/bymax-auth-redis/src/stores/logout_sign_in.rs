@@ -22,8 +22,10 @@ impl RedisStores {
         Ok(conn.get(&key).await?)
     }
 
-    /// Delete the keys one refresh token's hash names, for a caller that cannot name the owner.
-    /// The dashboard detail is left to expire: its owner's index entry is what lists it.
+    /// Delete the keys one refresh token's hash names, for a caller that cannot name the owner:
+    /// the refresh session and its detail record, on either plane. The detail goes too because the
+    /// listing treats it as the proof of a session, so one left behind would show a session whose
+    /// refresh key is gone as live until it expired.
     pub(super) async fn delete_refresh_session_inner(
         &self,
         kind: SessionKind,
@@ -31,10 +33,10 @@ impl RedisStores {
     ) -> Result<(), RedisStoreError> {
         let prefixes = kind_prefixes(kind);
         let keys = self.keys();
-        let mut names = vec![keys.key(prefixes.rt, token_hash)];
-        if kind == SessionKind::Platform {
-            names.push(keys.key(prefixes.sd, token_hash));
-        }
+        let names = vec![
+            keys.key(prefixes.rt, token_hash),
+            keys.key(prefixes.sd, token_hash),
+        ];
         let mut conn = self.connection().await?;
         conn.del::<_, ()>(names).await?;
         Ok(())

@@ -55,7 +55,7 @@ async fn deleting_by_hash_removes_the_token_s_keys_and_is_idempotent() {
     let kind = SessionKind::Dashboard;
     assert!(stores.delete_refresh_session(kind, "h").await.is_ok());
     assert_eq!(redis.ttl("auth:rt:h").await, -2);
-    assert!(redis.ttl("auth:sd:h").await > 0);
+    assert_eq!(redis.ttl("auth:sd:h").await, -2);
 }
 
 #[tokio::test]
