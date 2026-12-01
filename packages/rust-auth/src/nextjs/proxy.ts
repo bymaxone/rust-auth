@@ -437,7 +437,7 @@ function isAccessToken(token: DecodedToken): boolean {
 function redirectCount(request: NextRequest): number {
   const raw = request.nextUrl.searchParams.get(REDIRECT_COUNT_PARAM);
   const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
-  return Number.isNaN(parsed) ? 0 : Math.max(parsed, 0);
+  return Number.isFinite(parsed) ? Math.max(parsed, 0) : 0;
 }
 
 /** A parsed `Set-Cookie` header. {@link parseSetCookieHeader} never returns `null`. */
