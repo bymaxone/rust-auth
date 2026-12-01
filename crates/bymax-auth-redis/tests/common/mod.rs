@@ -177,7 +177,12 @@ impl TestRedis {
 /// Start a `redis:8` container, returning `None` when Docker is not available so the test can
 /// skip cleanly rather than fail.
 pub async fn try_start() -> Option<TestRedis> {
-    let container = match Redis::default().with_tag("8").start().await {
+    let container = match Redis::default()
+        .with_tag("8")
+        .with_label("one.bymax.test-container", "rust-auth")
+        .start()
+        .await
+    {
         Ok(container) => container,
         Err(error) => return docker_gate::docker_unavailable("redis:8", error),
     };

@@ -60,6 +60,10 @@ fi
 
 failed=()
 
+# A killed earlier run leaves its Redis containers running; clear the stale ones before this run
+# starts its own. Not a gate: a sweep that cannot run fails nothing.
+scripts/sweep-test-containers.sh || true
+
 run() {
   local name=$1
   shift
