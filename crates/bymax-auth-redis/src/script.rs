@@ -59,6 +59,16 @@ pub static INVALIDATE_USER_SESSIONS: LazyLock<LuaScript> =
 pub static REVOKE_FAMILY: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_family.lua")));
 
+/// `set_revocation` — write an entry that revokes (`rv:`, `rvs:`/`prvs:`, `lp:`/`plp:`) so that a
+/// server at its memory limit under `noeviction` still takes it.
+pub static SET_REVOCATION: LazyLock<LuaScript> =
+    LazyLock::new(|| LuaScript::new(include_str!("lua/set_revocation.lua")));
+
+/// `bump_epoch` — advance a token epoch (`ep:`/`pep:`) and renew its lifetime, also on a server at
+/// its memory limit under `noeviction`.
+pub static BUMP_EPOCH: LazyLock<LuaScript> =
+    LazyLock::new(|| LuaScript::new(include_str!("lua/bump_epoch.lua")));
+
 /// `brute_force_incr` — fixed-window failure counter (section 12.5.3).
 pub static BRUTE_FORCE_INCR: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/brute_force_incr.lua")));

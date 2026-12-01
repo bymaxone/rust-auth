@@ -177,6 +177,21 @@ impl TestRedis {
             .await
             .unwrap_or(-2)
     }
+
+    /// `CONFIG SET {name} {value}` on the container, for a test that puts the server in a state a
+    /// deployment reaches (a memory limit, an eviction policy). `true` when the server took it.
+    pub async fn config_set(&self, name: &str, value: &str) -> bool {
+        let Some(mut conn) = self.raw().await else {
+            return false;
+        };
+        redis::cmd("CONFIG")
+            .arg("SET")
+            .arg(name)
+            .arg(value)
+            .query_async::<()>(&mut conn)
+            .await
+            .is_ok()
+    }
 }
 
 /// Start a `redis:8` container, returning `None` when Docker is not available so the test can

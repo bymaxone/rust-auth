@@ -689,8 +689,27 @@ impl RedisStores {
             return Ok(());
         }
         let key = self.keys().key(Prefix::Rv, jti_or_hash);
+        self.set_revocation(&key, "1", remaining_ttl_secs).await
+    }
+
+    /// Write an entry that revokes: `key` = `value` for `ttl_secs`, at least one second. Run as
+    /// [`script::SET_REVOCATION`] rather than a plain `SET`, so a server at its memory limit under
+    /// `noeviction` still takes it: a refused revocation leaves a token in use that the caller
+    /// meant to end. The floor matters because the script opens with `EXPIRE`, and `EXPIRE key 0`
+    /// deletes the entry a zero lifetime would otherwise have been refused beside.
+    pub(super) async fn set_revocation(
+        &self,
+        key: &str,
+        value: &str,
+        ttl_secs: u64,
+    ) -> Result<(), RedisStoreError> {
         let mut conn = self.connection().await?;
-        conn.set_ex::<_, _, ()>(&key, "1", remaining_ttl_secs)
+        script::SET_REVOCATION
+            .prepare()
+            .key(key)
+            .arg(value)
+            .arg(ttl_secs.max(1))
+            .invoke_async::<()>(&mut conn)
             .await?;
         Ok(())
     }
@@ -703,9 +722,7 @@ impl RedisStores {
         ttl_secs: u64,
     ) -> Result<(), RedisStoreError> {
         let key = self.keys().key(session_revocation_prefix(kind), session_id);
-        let mut conn = self.connection().await?;
-        conn.set_ex::<_, _, ()>(&key, "1", ttl_secs).await?;
-        Ok(())
+        self.set_revocation(&key, "1", ttl_secs).await
     }
 
     /// Whether the entry of this session exists.
@@ -742,10 +759,6 @@ impl RedisStores {
         Ok(value.unwrap_or(0))
     }
 
-    /// Atomically increment the user's token epoch (`INCR`, creating it at `1` when absent) and
-    /// (re)apply its TTL, returning the new value. The TTL is deliberately far longer than any
-    /// access token lives, so a bump stays effective for the whole window a pre-bump token could
-    /// still be presented, while still bounding growth to a small integer per reset-affected user.
     /// Read the marker. `EXISTS`, never `GETDEL`: a user who signs in and then makes two
     /// security changes in a row must not have the second refused because the first spent it.
     async fn has_recent_auth_inner(
@@ -766,6 +779,12 @@ impl RedisStores {
         Ok(present)
     }
 
+    /// Atomically increment the user's token epoch (`INCR`, creating it at `1` when absent) and
+    /// (re)apply its TTL, returning the new value. The TTL is deliberately far longer than any
+    /// access token lives, so a bump stays effective for the whole window a pre-bump token could
+    /// still be presented, while still bounding growth to a small integer per reset-affected user.
+    /// Run as [`script::BUMP_EPOCH`], so a server at its memory limit under `noeviction` still
+    /// takes the bump.
     async fn bump_epoch_inner(
         &self,
         kind: SessionKind,
@@ -773,14 +792,11 @@ impl RedisStores {
     ) -> Result<u64, RedisStoreError> {
         let key = self.keys().key(epoch_prefix(kind), subject_hash);
         let mut conn = self.connection().await?;
-        let (new_value, _): (u64, bool) = redis::pipe()
-            .atomic()
-            .cmd("INCR")
-            .arg(&key)
-            .cmd("EXPIRE")
-            .arg(&key)
+        let new_value: u64 = script::BUMP_EPOCH
+            .prepare()
+            .key(&key)
             .arg(EPOCH_TTL_SECS)
-            .query_async(&mut conn)
+            .invoke_async(&mut conn)
             .await?;
         Ok(new_value)
     }

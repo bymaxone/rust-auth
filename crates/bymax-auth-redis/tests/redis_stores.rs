@@ -21,6 +21,8 @@ mod grace_successor;
 mod logout_pending;
 #[path = "redis_stores/otp_attempts.rs"]
 mod otp_attempts;
+#[path = "redis_stores/out_of_memory.rs"]
+mod out_of_memory;
 #[path = "redis_stores/session_access.rs"]
 mod session_access;
 #[path = "redis_stores/session_listing.rs"]
