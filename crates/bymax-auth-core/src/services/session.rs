@@ -281,9 +281,15 @@ impl SessionService {
     /// [`Self::revoke_session`], answering whether the session's record named a family, and so
     /// whether its access tokens were cut by name.
     ///
+    /// When the session is removed but the rest of its sign-in cannot be ended, the account's
+    /// token epoch is advanced before the failure is returned. The session is already gone, so a
+    /// retry answers [`AuthError::SessionNotFound`] and could never reach its access tokens again;
+    /// the epoch is then the only lever left that stops them before they expire.
+    ///
     /// # Errors
     ///
-    /// As [`Self::revoke_session`].
+    /// As [`Self::revoke_session`]. The failure that stopped the sign-in from ending is returned
+    /// also when the epoch was advanced.
     pub(crate) async fn end_owned_session(
         &self,
         tenant_id: &str,
@@ -294,8 +300,26 @@ impl SessionService {
             return Err(AuthError::SessionNotFound);
         }
         let subject = self.subject(Some(tenant_id), user_id);
-        self.end_session(&subject, session_hash, &mut Vec::new())
-            .await
+        let mut removed = Vec::new();
+        let ended = self.end_session(&subject, session_hash, &mut removed).await;
+        if ended.is_err() && !removed.is_empty() {
+            self.bump_epoch_after_partial_end(&subject).await;
+        }
+        ended
+    }
+
+    /// Advance `subject`'s token epoch after a session was removed but its sign-in was not ended.
+    /// A failure here is logged, not returned: the caller already reports the failure that
+    /// stopped the sign-in from ending.
+    async fn bump_epoch_after_partial_end(&self, subject: &str) {
+        if let Err(error) = self.store.bump_epoch(SessionKind::Dashboard, subject).await {
+            let cause = crate::services::failure_cause(&error);
+            tracing::error!(
+                event = "RUST_AUTH_SESSION_ACCESS_NOT_ENDED",
+                cause,
+                "sessions: a revoked session's access tokens were neither refused nor cut by epoch"
+            );
+        }
     }
 
     /// Remove one session of `subject`, ownership-checked, and then the rest of its sign-in,

@@ -906,6 +906,7 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_REFRESH_SESSION_WITHOUT_TENANT` | warn | A refresh was refused: the dashboard session record names no tenant |
 | `RUST_AUTH_REGISTERED` | info | A user registered |
 | `RUST_AUTH_SESSIONS_OTHER_DEVICES_REVOKED` | info | Every other device was signed out and the token epoch advanced |
+| `RUST_AUTH_SESSION_ACCESS_NOT_ENDED` | error | A revoked session's sign-in could not be ended and the token-epoch fallback failed too; its access tokens live until they expire |
 | `RUST_AUTH_SESSION_CAP_NOT_ENFORCED` | warn | The session cap could not be enforced |
 | `RUST_AUTH_SESSION_EVICTION_FAILED` | warn | Evicting an over-cap session failed |
 | `RUST_AUTH_SESSION_FAMILY_UNREAD` | warn | The family of a session being ended could not be read |
