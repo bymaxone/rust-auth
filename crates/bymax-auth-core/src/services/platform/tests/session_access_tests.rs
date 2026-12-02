@@ -149,10 +149,13 @@ async fn a_platform_logout_of_one_session_leaves_the_other_of_its_sign_in_unable
 }
 
 #[tokio::test]
-async fn a_platform_logout_that_could_not_remove_the_family_fails_and_writes_no_entry() {
+async fn a_platform_logout_that_could_not_remove_the_family_fails_and_still_writes_the_entry() {
     let Some((h, auth, sid)) = with_session().await else { unreachable!() };
     let Some(svc) = h.engine.platform_auth() else { unreachable!() };
     h.stores.fail_next_family_removals(1);
     assert!(svc.logout("", &auth.refresh_token).await.is_err());
-    assert_eq!(h.stores.peek_session_access_ttl(KIND, &sid), None);
+    assert_eq!(
+        h.stores.peek_session_access_ttl(KIND, &sid),
+        Some(ENTRY_TTL)
+    );
 }

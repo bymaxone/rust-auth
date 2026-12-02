@@ -137,8 +137,8 @@ async fn logout(
     // A body the delivery mode reads is refused before anything is revoked when it is not the
     // shape a refresh-token body has: a client that believes it signed out must not be told so
     // while the session it named stays alive. A store failure is not swallowed either: the engine
-    // attempts every revocation write and answers the first failure, and the response then keeps
-    // the auth cookies so the client still holds the credentials it needs to retry.
+    // answers the first failed revocation write, and the response then keeps the auth cookies so
+    // the client still holds the credentials it needs to retry.
     let delivery = state.config().delivery;
     let body_token = match parse_refresh_body(&body, reads_body(delivery)) {
         Ok(token) => token,

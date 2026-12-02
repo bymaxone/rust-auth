@@ -35,6 +35,7 @@
 mod account_status;
 mod adapter_api;
 mod logout_pending;
+mod logout_sign_in;
 
 pub use adapter_api::{IssuedWsTicket, WS_TICKET_TTL_SECONDS};
 pub use verifier::{AuthPlane, VerifiedAccessToken, VerifyAccessOptions};
@@ -129,9 +130,8 @@ pub(crate) fn failure_cause(error: &AuthError) -> &'static str {
 
 /// Keep the first failure of a logout's revocation writes, and report every one of them.
 ///
-/// A logout attempts all of its writes (the access-token blacklist, the refresh-session delete,
-/// the grace-pointer delete) whatever an earlier one did, so one refused write never leaves a
-/// later one unattempted; it then answers the first failure. The cause is logged and the answer
+/// A logout goes on to its later writes after a refused one, except where it holds one back on
+/// purpose, and then answers the first failure. The cause is logged and the answer
 /// is a generic internal error, or the outage when the store could not answer: a store's own
 /// message names its backend.
 pub(crate) fn note_logout_failure(
