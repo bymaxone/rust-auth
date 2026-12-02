@@ -744,8 +744,10 @@ pub trait SessionStore: Send + Sync {
     ) -> Result<Option<String>, AuthError>;
 
     /// Delete the keys named by one refresh token's hash, for a caller that holds the token and
-    /// cannot name its owner: `rt:{hash}` on the dashboard plane, `prt:{hash}` and `psd:{hash}`
-    /// on the platform plane. Idempotent.
+    /// cannot name its owner: the refresh session and its detail record on either plane, that is
+    /// `rt:{hash}` and `sd:{hash}` on the dashboard plane, `prt:{hash}` and `psd:{hash}` on the
+    /// platform plane. The detail goes too because a listing treats it as the proof of a session.
+    /// Idempotent.
     ///
     /// # Errors
     ///
