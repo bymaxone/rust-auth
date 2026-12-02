@@ -45,15 +45,15 @@ const TAG_LEN: usize = 16;
 /// ```
 pub fn encrypt(plaintext: &[u8], key: &[u8; 32]) -> Result<String, CryptoError> {
     let key = Zeroizing::new(*key);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice()));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     // Stack-allocated nonce (no heap allocation in the hot path).
     let nonce_bytes = token::random_array::<NONCE_LEN>();
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     // Encryption only fails on an implausibly large plaintext; the `.ok()...ok_or` form
     // maps that unreachable error to `InvalidParams` without an untestable `?` branch
     // (the error value is constructed on every call).
     cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .ok()
         .map(|combined| {
             // aes-gcm returns `ciphertext || tag`; split the trailing 16-byte tag.
@@ -91,17 +91,17 @@ pub fn decrypt(wire: &str, key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
     let ciphertext = BASE64
         .decode(ct_b64.as_bytes())
         .map_err(|_| CryptoError::Decrypt)?;
-    if nonce.len() != NONCE_LEN || tag.len() != TAG_LEN {
+    if tag.len() != TAG_LEN {
         return Err(CryptoError::Decrypt);
     }
+    let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| CryptoError::Decrypt)?;
     let key = Zeroizing::new(*key);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice()));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     // Reassemble the `ciphertext || tag` layout aes-gcm's combined API expects.
     let mut combined = ciphertext;
     combined.extend_from_slice(&tag);
-    // Length is validated above, so `from_slice` cannot panic.
     cipher
-        .decrypt(Nonce::from_slice(&nonce), combined.as_ref())
+        .decrypt(&Nonce::from(nonce), combined.as_ref())
         .map_err(|_| CryptoError::Decrypt)
 }
 

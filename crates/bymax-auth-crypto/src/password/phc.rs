@@ -1,6 +1,6 @@
 //! PHC parsing, verification, and rehash detection.
 
-use password_hash::{PasswordHash, PasswordVerifier};
+use password_hash::{PasswordVerifier, phc::PasswordHash};
 
 #[cfg(feature = "argon2")]
 use argon2::Argon2;
@@ -23,13 +23,17 @@ pub(super) fn verify_phc(password: &[u8], phc: &str) -> bool {
     if !cost_is_admissible(&hash) {
         return false;
     }
-    let verifiers: &[&dyn PasswordVerifier] = &[
+    let verifiers: &[&dyn PasswordVerifier<PasswordHash>] = &[
         #[cfg(feature = "scrypt")]
-        &Scrypt,
+        &Scrypt::new(),
         #[cfg(feature = "argon2")]
         &Argon2::default(),
     ];
-    hash.verify_password(verifiers, password).is_ok()
+    // Each verifier refuses a hash tagged with another algorithm, so exactly the matching one
+    // can accept.
+    verifiers
+        .iter()
+        .any(|verifier| verifier.verify_password(password, &hash).is_ok())
 }
 
 /// Return `true` when the PHC hash should be re-hashed under `current` — a different

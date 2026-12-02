@@ -246,7 +246,7 @@ mod scrypt_vectors {
     /// RFC 7914 §12, the `pleaseletmein` vector, through the `scrypt` crate directly.
     #[test]
     fn primitive_scrypt_matches_rfc_7914() {
-        let params = scrypt::Params::new(14, 8, 1, 64);
+        let params = scrypt::Params::new(14, 8, 1);
         assert!(params.is_ok());
         let Ok(params) = params else { unreachable!() };
         let mut out = [0u8; 64];

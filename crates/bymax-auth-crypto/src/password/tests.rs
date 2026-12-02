@@ -75,7 +75,8 @@ fn the_cost_ceiling_admits_its_own_boundary_and_nothing_past_it() {
     let key = "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
     let admissible = |params: &str| {
         let record = format!("$scrypt${params}${salt}${key}");
-        password_hash::PasswordHash::new(&record).is_ok_and(|h| super::phc::cost_is_admissible(&h))
+        password_hash::phc::PasswordHash::new(&record)
+            .is_ok_and(|h| super::phc::cost_is_admissible(&h))
     };
 
     assert!(admissible("ln=22,r=1,p=1"), "exactly 512 MiB must be read");
@@ -108,7 +109,8 @@ fn the_cost_ceiling_covers_argon2id_too() {
     let key = "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
     let admissible = |params: &str| {
         let record = format!("$argon2id$v=19${params}${salt}${key}");
-        password_hash::PasswordHash::new(&record).is_ok_and(|h| super::phc::cost_is_admissible(&h))
+        password_hash::phc::PasswordHash::new(&record)
+            .is_ok_and(|h| super::phc::cost_is_admissible(&h))
     };
 
     assert!(
@@ -138,7 +140,7 @@ fn the_cost_ceiling_has_no_opinion_on_an_algorithm_it_cannot_verify() {
         "$pbkdf2$i=1000${}${}",
         "c2FsdHNhbHRzYWx0c2FsdA", "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
     );
-    let parsed = password_hash::PasswordHash::new(&record);
+    let parsed = password_hash::phc::PasswordHash::new(&record);
 
     assert!(
         parsed.is_ok(),
@@ -162,6 +164,17 @@ fn needs_rehash_is_true_for_unparseable_phc() {
         "$scrypt$totally-broken",
         &PasswordParams::default()
     ));
+}
+
+#[cfg(feature = "scrypt")]
+#[test]
+fn a_scrypt_record_that_parses_but_carries_no_cost_is_stale() {
+    // The record is well-formed PHC (identifier, salt, hash) with no parameter section, so it
+    // reaches the stale check instead of being refused as unparseable. Reading it as a hash at
+    // the configured cost would let a stored string choose its own work factor.
+    let record = "$scrypt$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+    assert!(password_hash::phc::PasswordHash::new(record).is_ok());
+    assert!(needs_rehash(record, &PasswordParams::default()));
 }
 
 #[cfg(feature = "scrypt")]
