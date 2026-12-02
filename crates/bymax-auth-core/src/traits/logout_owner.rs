@@ -1,12 +1,11 @@
-//! The owner a failed logout attempt records for the retry that completes it.
+//! The owner a logout records for the retry that completes it.
 //!
 //! Layer: a data type of the session-store contract; the store methods that carry it live in
 //! `store.rs`.
 
 use serde::{Deserialize, Serialize};
 
-/// Whom a logout belonged to, as the failure path of a logout records it for the retry that
-/// completes it.
+/// Whom a logout belongs to, as it records it for the retry that completes it.
 ///
 /// A hint, never a credential and never a session: it authenticates nothing, and the owner it
 /// names was read from the library's own session record, not from a token's claims. `tenant_id`

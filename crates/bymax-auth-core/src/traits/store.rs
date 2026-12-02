@@ -510,6 +510,10 @@ pub trait SessionStore: Send + Sync {
     ) -> Result<RotateOutcome, AuthError>;
 
     /// Look up a live session by refresh-token hash, without rotating it.
+    ///
+    /// A stored record that cannot be decoded answers [`AuthError::Internal`] with the
+    /// `serde_json::Error` in its source chain, which lets a single revoke still remove the
+    /// session. Any other failure fails that revoke.
     async fn find_session(
         &self,
         kind: SessionKind,
@@ -578,12 +582,56 @@ pub trait SessionStore: Send + Sync {
         session_hash: &str,
     ) -> Result<(), AuthError>;
 
-    /// Record whom a failed logout attempt was ending, under the refresh token's hash
-    /// (`lp:`/`plp:`), for `ttl_secs`.
+    /// Revoke one session of `subject_hash` together with its sign-in: ownership check, removal of
+    /// every session of the family `family_id` names, and the entry that refuses their access
+    /// tokens for `ttl_secs`. Returns each session hash it removed, `session_hash` among them.
     ///
-    /// A logout attempt that fails a revocation write still deletes the refresh session, so the
-    /// retry that completes the logout would find no record to say whose it was. This marker is
-    /// that record. Best effort: the caller logs a failure and raises the logout's own.
+    /// A call that fails must leave a retry able to finish. The default composes
+    /// [`SessionStore::revoke_session_access`], [`SessionStore::revoke_family`] and, for a named
+    /// session the family removal did not name, [`SessionStore::revoke_session`], in that order:
+    /// each step that can fail leaves `session_hash` a member of the index, so the next call
+    /// repeats it. The built-in stores do all of it in one atomic step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::SessionNotFound`], writing nothing, when the hash is not a member of
+    /// `subject_hash`'s session index, or a store [`AuthError`].
+    async fn revoke_owned_sign_in(
+        &self,
+        kind: SessionKind,
+        subject_hash: &str,
+        session_hash: &str,
+        family_id: &str,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        let entries = self.list_session_entries(kind, subject_hash).await?;
+        if !entries.iter().any(|e| e.session_hash == session_hash) {
+            return Err(AuthError::SessionNotFound);
+        }
+        self.revoke_session_access(kind, family_id, ttl_secs)
+            .await?;
+        let mut removed = self
+            .revoke_family(kind, family_id, Some(subject_hash))
+            .await?;
+        // Not asked for a session the family took: a refusal there would fail a call whose
+        // repetition no longer passes the ownership check.
+        if !removed.iter().any(|hash| hash == session_hash) {
+            match self.revoke_session(kind, subject_hash, session_hash).await {
+                Ok(()) | Err(AuthError::SessionNotFound) => {}
+                Err(error) => return Err(error),
+            }
+            removed.push(session_hash.to_owned());
+        }
+        Ok(removed)
+    }
+
+    /// Record whom a logout is ending, under the refresh token's hash (`lp:`/`plp:`), for
+    /// `ttl_secs`.
+    ///
+    /// A logout attempt that fails a write may have deleted the refresh session, so the retry
+    /// that completes it would find no record to say whose it was. This marker is that record,
+    /// written before anything is removed; a logout that completes claims it. Best effort: the
+    /// caller logs a failure and, when the logout fails, tries once more.
     ///
     /// The default stores nothing, which is the safe reading for a store that keeps no such
     /// marker: a retry then names no owner and announces nothing.
@@ -597,7 +645,7 @@ pub trait SessionStore: Send + Sync {
         Ok(())
     }
 
-    /// Read the owner a failed logout attempt recorded for this refresh-token hash, or `None`
+    /// Read the owner a logout recorded for this refresh-token hash, or `None`
     /// when there is none (or it is unreadable). A single read: it does not remove the marker.
     ///
     /// The default answers `None`, matching the default of
@@ -678,6 +726,57 @@ pub trait SessionStore: Send + Sync {
 
     /// Revoke every session for an account in one transaction.
     async fn revoke_all(&self, kind: SessionKind, subject_hash: &str) -> Result<(), AuthError>;
+
+    /// The family a refresh token that was already exchanged belonged to: `cf:{hash}` on the
+    /// dashboard plane, `pcf:{hash}` on the platform plane. `None` when the token was never
+    /// exchanged, its session had no family, or the marker has expired.
+    ///
+    /// A logout presented with such a token ends that family, so an implementation that answers
+    /// `None` for a stored marker leaves the successor of the token able to refresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store [`AuthError`] when the marker cannot be read.
+    async fn find_consumed_family(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, AuthError>;
+
+    /// Delete the keys named by one refresh token's hash, for a caller that holds the token and
+    /// cannot name its owner: the refresh session and its detail record on either plane, that is
+    /// `rt:{hash}` and `sd:{hash}` on the dashboard plane, `prt:{hash}` and `psd:{hash}` on the
+    /// platform plane. The detail goes too because a listing treats it as the proof of a session.
+    /// Idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store [`AuthError`] when the keys cannot be deleted.
+    async fn delete_refresh_session(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<(), AuthError>;
+
+    /// [`SessionStore::revoke_session_access`] for `session_id`, then
+    /// [`SessionStore::revoke_family`] for the same family, with nothing removed when the entry is
+    /// refused. A store that can do both in one atomic step overrides this.
+    ///
+    /// # Errors
+    ///
+    /// As the two methods it composes.
+    async fn revoke_family_with_access(
+        &self,
+        kind: SessionKind,
+        session_id: &str,
+        owner_subject_hash: Option<&str>,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        self.revoke_session_access(kind, session_id, ttl_secs)
+            .await?;
+        self.revoke_family(kind, session_id, owner_subject_hash)
+            .await
+    }
 
     /// The record of any one live member of a refresh-token **family**, or `None` when no
     /// member record is readable (every descendant has expired).

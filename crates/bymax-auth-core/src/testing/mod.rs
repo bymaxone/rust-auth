@@ -48,6 +48,16 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Consume one armed failure of `armed`, if any is left, as an internal error naming `what`.
+fn take_armed(armed: &Mutex<usize>, what: &'static str) -> Result<(), AuthError> {
+    let mut left = lock(armed);
+    if *left == 0 {
+        return Ok(());
+    }
+    *left -= 1;
+    Err(crate::services::internal_error(what))
+}
+
 /// What a rotation grace pointer holds: the owner's subject hash, the recovered record and the
 /// successor session's hash.
 type GracePointer = (String, SessionRecord, String);
@@ -651,8 +661,12 @@ pub struct InMemoryStores {
     /// Armed count of `revoke_session_access` calls that must fail, set through
     /// [`InMemoryStores::fail_next_session_access_writes`].
     forced_session_access_write_failures: Mutex<usize>,
+    /// Armed failures of the reads that name an exchanged token's sign-in.
+    sign_in_reads: sign_in_reads::Failures,
     /// Armed failures for the removal of a whole refresh-token family.
     forced_family_removal_failures: Mutex<usize>,
+    /// Session lookups left to answer as a record that cannot be decoded.
+    forced_session_decode_failures: Mutex<usize>,
     /// Whether `is_session_access_revoked` fails, set through
     /// [`InMemoryStores::fail_session_access_reads`].
     forced_session_access_read_failure: Mutex<bool>,
@@ -749,6 +763,11 @@ impl InMemoryStores {
         *lock(&self.forced_family_removal_failures) = count;
     }
 
+    /// Make the next `count` session lookups fail as a stored record that cannot be decoded does.
+    pub fn fail_next_session_decodes(&self, count: usize) {
+        *lock(&self.forced_session_decode_failures) = count;
+    }
+
     /// Make the next `count` `revoke_session_access` calls fail with a backend error.
     pub fn fail_next_session_access_writes(&self, count: usize) {
         *lock(&self.forced_session_access_write_failures) = count;
@@ -842,6 +861,34 @@ impl InMemoryStores {
         Err(AuthError::ServiceUnavailable(
             "brute-force store unavailable".into(),
         ))
+    }
+
+    /// Answer as a store does for a stored record it cannot decode, when such a failure is armed.
+    fn take_session_decode_failure(&self) -> Result<(), AuthError> {
+        let mut left = lock(&self.forced_session_decode_failures);
+        if *left == 0 {
+            return Ok(());
+        }
+        *left -= 1;
+        serde_json::from_str::<SessionRecord>("{")
+            .map(|_| ())
+            .map_err(|error| AuthError::Internal(Box::new(error)))
+    }
+
+    /// Consume one armed family-removal failure, if any.
+    fn take_family_removal_failure(&self) -> Result<(), AuthError> {
+        take_armed(
+            &self.forced_family_removal_failures,
+            "forced family removal failure",
+        )
+    }
+
+    /// Consume one armed session-access write failure, if any.
+    fn take_session_access_write_failure(&self) -> Result<(), AuthError> {
+        take_armed(
+            &self.forced_session_access_write_failures,
+            "forced session access write failure",
+        )
     }
 
     /// Consume one armed failure, if any, returning the error the caller should surface.
@@ -1079,6 +1126,7 @@ impl SessionStore for InMemoryStores {
                 ));
             }
         }
+        self.take_session_decode_failure()?;
         Ok(lock(&self.sessions)
             .get(&(kind, token_hash.to_owned()))
             .cloned())
@@ -1122,6 +1170,17 @@ impl SessionStore for InMemoryStores {
         }
         lock(&self.sessions).remove(&(kind, session_hash.to_owned()));
         Ok(())
+    }
+
+    async fn revoke_owned_sign_in(
+        &self,
+        kind: SessionKind,
+        subject_hash: &str,
+        session_hash: &str,
+        family_id: &str,
+        ttl_secs: u64,
+    ) -> Result<Vec<String>, AuthError> {
+        self.revoke_sign_in_at_once(kind, subject_hash, session_hash, family_id, ttl_secs)
     }
 
     async fn put_logout_pending(
@@ -1206,11 +1265,33 @@ impl SessionStore for InMemoryStores {
         Ok(())
     }
 
+    async fn find_consumed_family(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, AuthError> {
+        self.sign_in_reads.take_consumed()?;
+        Ok(lock(&self.consumed)
+            .get(&(kind, token_hash.to_owned()))
+            .cloned())
+    }
+
+    async fn delete_refresh_session(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<(), AuthError> {
+        self.take_forced_failure()?;
+        lock(&self.sessions).remove(&(kind, token_hash.to_owned()));
+        Ok(())
+    }
+
     async fn find_family_owner(
         &self,
         kind: SessionKind,
         family_id: &str,
     ) -> Result<Option<SessionRecord>, AuthError> {
+        self.sign_in_reads.take_family_owner()?;
         if family_id.is_empty() {
             return Ok(None);
         }
@@ -1232,15 +1313,7 @@ impl SessionStore for InMemoryStores {
         family_id: &str,
         owner_subject_hash: Option<&str>,
     ) -> Result<Vec<String>, AuthError> {
-        {
-            let mut armed = lock(&self.forced_family_removal_failures);
-            if *armed > 0 {
-                *armed -= 1;
-                return Err(crate::services::internal_error(
-                    "forced family removal failure",
-                ));
-            }
-        }
+        self.take_family_removal_failure()?;
         // Idempotent: an empty, unknown, or already-cleared family drops nothing.
         if family_id.is_empty() {
             return Ok(Vec::new());
@@ -1291,15 +1364,7 @@ impl SessionStore for InMemoryStores {
         session_id: &str,
         ttl_secs: u64,
     ) -> Result<(), AuthError> {
-        {
-            let mut armed = lock(&self.forced_session_access_write_failures);
-            if *armed > 0 {
-                *armed -= 1;
-                return Err(crate::services::internal_error(
-                    "forced session access write failure",
-                ));
-            }
-        }
+        self.take_session_access_write_failure()?;
         lock(&self.ended_sessions).insert((kind, session_id.to_owned()), ttl_secs);
         Ok(())
     }
@@ -1880,7 +1945,9 @@ mod membership_cache_scenarios_tests;
 #[cfg(test)]
 mod membership_cache_tests;
 mod otp_cooldown;
+mod owned_sign_in;
 mod rate_limit;
+mod sign_in_reads;
 mod user_status;
 mod workspace;
 pub mod workspace_invitation_scenarios;
