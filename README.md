@@ -793,7 +793,7 @@ When integrating `bymax-auth` in production, verify each of the following:
 - `cookies.resolve_domains` validates against an allow-list — the `Host` header is never used to derive a parent domain
 - `oauth.redirect_allowlist` is set so no redirect/callback URL is request-derived (no open redirect)
 - The MFA `encryption_key` is 32 bytes from a secret manager; the JWT `secret` is 32 random bytes, high-entropy
-- HS256 pinning, constant-time comparisons (`subtle`), and CSPRNG (`OsRng`) are never bypassed
+- HS256 pinning, constant-time comparisons (`subtle`), and CSPRNG (`getrandom`) are never bypassed
 - HttpOnly + `Secure` (outside development); refresh cookie path-scoped with `SameSite=Strict`
 
 ### Log events
@@ -937,7 +937,7 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | MFA Encryption    | `aes-gcm` AES-256-GCM with a fresh 12-byte CSPRNG IV per call         |
 | TOTP              | `hmac` + `sha1` per RFC 4226/6238, ±1 step window, anti-replay marked |
 | Recovery Codes    | Keyed **HMAC-SHA-256** digests (never plaintext, never reversible)    |
-| Token Generation  | `getrandom`/`OsRng` CSPRNG — 256 bits of entropy                     |
+| Token Generation  | `getrandom` CSPRNG — 256 bits of entropy                     |
 | Secret Comparison | `subtle` constant-time — never `==` on secret bytes                  |
 | JWT               | Hand-rolled HS256 (`hmac` + `sha2`), `jti` blacklist via Redis        |
 | Cookies           | HttpOnly, Secure-by-default, `SameSite=Lax` (refresh cookie `Strict`), path-scoped refresh |

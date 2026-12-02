@@ -2,17 +2,31 @@
 //!
 //! Opaque refresh tokens, password-reset and invitation tokens, OAuth `state`, and
 //! the WebSocket upgrade ticket are all generated here from the OS/browser CSPRNG
-//! (`getrandom`/`OsRng`); never from a predictably seeded PRNG.
+//! (`getrandom`); never from a predictably seeded PRNG.
 
-use rand::RngCore;
-use rand::rngs::OsRng;
+use getrandom::SysRng;
+use rand_core::{Rng, TryRng, UnwrapErr};
 
 /// Lower-case hexadecimal alphabet, indexed by nibble value.
 const HEX_ALPHABET: &[u8; 16] = b"0123456789abcdef";
 
+/// Fill `buf` entirely from `source`, or panic: a failed draw never returns.
+///
+/// `UnwrapErr` turns the source's error into a panic inside `rand_core`, so a caller either gets
+/// a fully written buffer or unwinds — there is no path that returns zeroed or partly filled
+/// bytes. `source` is a trait object so the failure path can be driven by a fake source in tests.
+pub(crate) fn fill_from(buf: &mut [u8], source: &mut dyn TryRng<Error = getrandom::Error>) {
+    UnwrapErr(source).fill_bytes(buf);
+}
+
+/// Fill `buf` from the OS/browser CSPRNG; panics on an entropy failure (see [`random_bytes`]).
+pub(crate) fn fill_secure(buf: &mut [u8]) {
+    fill_from(buf, &mut SysRng);
+}
+
 /// Fill a fresh `Vec` of `n` bytes from the cryptographically secure RNG.
 ///
-/// Randomness comes from the OS CSPRNG (`OsRng`, backed by `getrandom`); on
+/// Randomness comes from the OS CSPRNG (`getrandom`); on
 /// `wasm32-unknown-unknown` the `wasm-js` feature routes it to the Web Crypto
 /// `getRandomValues` API. This is the raw entropy source behind every opaque token,
 /// salt, and nonce in the library.
@@ -21,7 +35,7 @@ const HEX_ALPHABET: &[u8; 16] = b"0123456789abcdef";
 ///
 /// Panics only if the OS/browser CSPRNG is unavailable — an unrecoverable entropy
 /// failure under which no secure value can be produced (the deliberate, fail-closed
-/// behavior shared by the whole RustCrypto/`rand` ecosystem).
+/// behavior: a failed draw never yields a zeroed or partly filled buffer).
 ///
 /// # Examples
 ///
@@ -34,7 +48,7 @@ const HEX_ALPHABET: &[u8; 16] = b"0123456789abcdef";
 #[must_use]
 pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
-    OsRng.fill_bytes(&mut buf);
+    fill_secure(&mut buf);
     buf
 }
 
@@ -58,7 +72,7 @@ pub fn random_bytes(n: usize) -> Vec<u8> {
 #[must_use]
 pub fn random_array<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
-    OsRng.fill_bytes(&mut buf);
+    fill_secure(&mut buf);
     buf
 }
 
@@ -102,6 +116,64 @@ pub(crate) fn encode_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// A source that writes `fill` into the buffer and then reports `result`.
+    struct FakeSource {
+        fill: u8,
+        fails: bool,
+    }
+
+    impl TryRng for FakeSource {
+        type Error = getrandom::Error;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(0)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(0)
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            dst.fill(self.fill);
+            if self.fails {
+                Err(getrandom::Error::UNSUPPORTED)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn fill_from_returns_what_the_source_wrote() {
+        let mut buf = [0u8; 8];
+        fill_from(
+            &mut buf,
+            &mut FakeSource {
+                fill: 7,
+                fails: false,
+            },
+        );
+        assert_eq!(buf, [7u8; 8]);
+    }
+
+    #[test]
+    fn fill_from_panics_instead_of_returning_after_a_failed_draw() {
+        let mut buf = [0u8; 8];
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fill_from(
+                &mut buf,
+                &mut FakeSource {
+                    fill: 7,
+                    fails: true,
+                },
+            );
+        }));
+        assert!(
+            outcome.is_err(),
+            "a failed draw returned a buffer to the caller"
+        );
+    }
 
     #[test]
     fn random_bytes_returns_requested_length() {

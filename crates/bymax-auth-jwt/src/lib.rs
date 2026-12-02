@@ -21,7 +21,8 @@
 //! Signing and verification use no randomness and compile cleanly to `wasm32`. Because
 //! [`RawRefreshToken::generate`] pulls `getrandom` transitively, a wasm build enables
 //! this crate's `wasm-js` feature (which forwards `bymax-auth-crypto/wasm-js`) to route
-//! randomness to the Web Crypto API; the edge build supplies the current time to
+//! randomness to the Web Crypto API (`getrandom` 0.4's `wasm_js` feature, no `--cfg`
+//! rustflag); the edge build supplies the current time to
 //! [`verify`] via [`VerifyOptions::now_unix`] since the bare-wasm target has no clock.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
