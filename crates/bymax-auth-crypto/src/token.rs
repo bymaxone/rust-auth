@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// A source that writes `fill` into the buffer and then reports `result`.
+    /// A source that writes `fill` into every buffer, then fails when `fails` is set.
     struct FakeSource {
         fill: u8,
         fails: bool,
@@ -127,11 +127,11 @@ mod tests {
         type Error = getrandom::Error;
 
         fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-            Ok(0)
+            Ok(u32::from(self.fill))
         }
 
         fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-            Ok(0)
+            Ok(u64::from(self.fill))
         }
 
         fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
@@ -155,6 +155,16 @@ mod tests {
             },
         );
         assert_eq!(buf, [7u8; 8]);
+    }
+
+    #[test]
+    fn the_fake_source_serves_words_from_its_fill_byte() {
+        let mut source = FakeSource {
+            fill: 7,
+            fails: false,
+        };
+        assert_eq!(source.try_next_u32().ok(), Some(7));
+        assert_eq!(source.try_next_u64().ok(), Some(7));
     }
 
     #[test]
