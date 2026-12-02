@@ -45,10 +45,13 @@ jobs:
       run-msrv: true
       msrv-version: '1.90'
       run-mutation: true
+      # One shard of eight per runner: a shard needs about four minutes per mutant, and the job limit
+      # is 240 minutes, so eight shards carry up to ~480 mutants where a single job carried ~60.
+      mutation-shards: 8
       # No --all-features here: .cargo/mutants.toml already carries it in
       # additional_cargo_args, and cargo rejects the flag twice.
-      # Mutate only what this run changed. A full sweep is ~2200 mutants at ~100 s each and
-      # does not fit the 240-minute job limit.
+      # Mutate only what this run changed. A full sweep is ~2200 mutants and does not fit the
+      # 240-minute job limit even across eight shards.
       # `--in-diff` (https://mutants.rs/in-diff.html) tests only the mutants overlapping the
       # diff. The base comes from the event payload at run time, never from a `${{ }}` pasted
       # into the script, so a dispatch input cannot inject shell: a push diffs against
@@ -72,7 +75,8 @@ jobs:
         # `cap_lints` (.cargo/mutants.toml) turns off rustc's const-eval hang detection, so a
         # mutant that loops at compile time is bounded here. A build is ~83 s from cold on the
         # runner and ~10 s incremental per mutant; 300 s is over three cold builds.
-        cargo mutants --in-place --build-timeout 300 --in-diff "$RUNNER_TEMP/mutants.diff"
+        cargo mutants --in-place --build-timeout 300 --in-diff "$RUNNER_TEMP/mutants.diff" \
+          --shard "$MUTATION_SHARD/$MUTATION_SHARDS"
       # Match .cargo/mutants.toml examine_globs (logic crates only; bindings/** is
       # excluded there), so a bindings-only change never triggers the gate for
       # code cargo-mutants would not mutate.
