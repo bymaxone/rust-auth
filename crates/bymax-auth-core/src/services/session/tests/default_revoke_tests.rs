@@ -135,3 +135,65 @@ async fn a_refused_removal_of_a_session_outside_the_family_is_completed_by_the_r
     assert!(retried.is_ok(), "{retried:?}");
     assert!(!alive(&inner, &named).await);
 }
+
+#[tokio::test]
+async fn a_hash_that_is_not_a_member_of_the_account_is_not_found_beside_the_members() {
+    let (store, inner, named, sibling) = two_sessions(|store| store).await;
+    let outcome = end(&store, "u1", &hash("cc"), FAMILY).await;
+    assert!(
+        matches!(outcome, Err(AuthError::SessionNotFound)),
+        "{outcome:?}"
+    );
+    assert!(alive(&inner, &named).await);
+    assert!(alive(&inner, &sibling).await);
+    assert_eq!(inner.peek_session_access_ttl(KIND, FAMILY), None);
+}
+
+#[tokio::test]
+async fn a_family_of_the_named_session_alone_ends_without_a_second_removal() {
+    let inner = Arc::new(InMemoryStores::new());
+    let named = hash("aa");
+    let stored = inner
+        .create_session(
+            KIND,
+            &subject("u1"),
+            &named,
+            &record("u1", OffsetDateTime::UNIX_EPOCH),
+            3600,
+        )
+        .await;
+    assert!(stored.is_ok(), "{stored:?}");
+    let store = refusing_removal(DamagedDetails::new(inner.clone(), &[]));
+    let removed = end(&store, "u1", &named, FAMILY).await;
+    assert_eq!(removed.ok(), Some(vec![named.clone()]));
+    assert!(!alive(&inner, &named).await);
+}
+
+#[tokio::test]
+async fn the_in_memory_store_keeps_the_listing_of_a_session_outside_the_family() {
+    let inner = InMemoryStores::new();
+    let (named, kept) = (hash("aa"), hash("bb"));
+    for (session, family) in [(&named, FAMILY), (&kept, "another-family")] {
+        let seeded = SessionRecord {
+            family_id: family.to_owned(),
+            ..record("u1", OffsetDateTime::UNIX_EPOCH)
+        };
+        let stored = inner
+            .create_session(KIND, &subject("u1"), session, &seeded, 3600)
+            .await;
+        assert!(stored.is_ok(), "{stored:?}");
+    }
+    let removed = inner
+        .revoke_owned_sign_in(KIND, &subject("u1"), &named, FAMILY, TTL)
+        .await;
+    assert_eq!(removed.ok(), Some(vec![named.clone()]));
+    let listed: Vec<String> = inner
+        .list_sessions(KIND, &subject("u1"))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|detail| detail.session_hash)
+        .collect();
+    assert_eq!(listed, vec![kept.clone()]);
+    assert!(alive(&inner, &kept).await);
+}
