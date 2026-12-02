@@ -15,7 +15,7 @@ marked BREAKING, never signalled by the number.
 
 ### Changed: the crypto crate moves to the `digest 0.11` generation
 
-- **`bymax-auth-crypto` now builds on `hmac 0.13`, `sha2 0.11`, `scrypt 0.12`, `argon2 0.6`, `password-hash 0.6`, `sha1 0.11` and `aes-gcm 0.11`.** The HMAC, SHA-2, scrypt, Argon2id, AES-256-GCM and TOTP outputs are byte-identical: the known-answer vectors and conformance fixtures pass unchanged, and a scrypt or Argon2id PHC string written before the move verifies after it and the reverse. **Apply:** none for a caller of the public API. A host that depends on the `digest`, `hmac`, `sha2`, `scrypt` or `password-hash` crates itself and passes their types into this workspace must move to the same generation; `cargo deny` still rejects a second `digest` major.
+- **`bymax-auth-crypto` now builds on `hmac 0.13`, `sha2 0.11`, `scrypt 0.12`, `argon2 0.6`, `password-hash 0.6`, `sha1 0.11` and `aes-gcm 0.11`.** The HMAC, SHA-2, scrypt, Argon2id, AES-256-GCM and TOTP outputs are byte-identical: the known-answer vectors and conformance fixtures pass unchanged, and a scrypt or Argon2id PHC string written before the move still verifies. **Apply:** none for a caller of the public API. A host that depends on the `digest`, `hmac`, `sha2`, `scrypt` or `password-hash` crates itself and passes their types into this workspace must move to the same generation; `cargo deny` still rejects a second `digest` major.
 
 ### Changed: ending a session ends its sign-in, access tokens included
 
