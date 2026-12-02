@@ -3660,7 +3660,22 @@ async fn the_address_change_routes_move_an_account_only_after_the_new_address_pr
     // this the route's success arm is never taken, and the whole point of the flow is what
     // happens when the new address does prove itself.
     let token = "7".repeat(64);
-    use bymax_auth_core::traits::PasswordResetStore as _;
+    use bymax_auth_core::traits::{PasswordResetStore as _, UserRepository as _};
+    // The binding is the digest of the account's current password hash: an empty one would only
+    // be accepted for an account without a password.
+    let Ok(Some(account)) = h.users.find_by_id(&user_id, Some(TENANT)).await else {
+        unreachable!("the seeded account resolves")
+    };
+    let fingerprint: String = bymax_auth_crypto::mac::sha256(
+        account
+            .password_hash
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .iter()
+    .map(|byte| format!("{byte:02x}"))
+    .collect();
     let planted = h
         .stores
         .put_email_change(
@@ -3669,7 +3684,7 @@ async fn the_address_change_routes_move_an_account_only_after_the_new_address_pr
                 user_id: user_id.clone(),
                 new_email: "new@e.com".to_owned(),
                 tenant_id: TENANT.to_owned(),
-                password_fingerprint: String::new(),
+                password_fingerprint: fingerprint,
             },
             600,
         )
