@@ -252,3 +252,85 @@ async fn an_unconfirmable_removal_keeps_the_owner_for_the_retry_to_announce() {
     );
     assert_eq!(announced(&spy).await, 1);
 }
+
+/// Every index entry the account has, by refresh-token hash.
+async fn listed(h: &Harness, auth: &AuthResult) -> Vec<String> {
+    let subject = h.engine.session_subject(
+        SessionKind::Dashboard,
+        Some(&auth.user.tenant_id),
+        &auth.user.id,
+    );
+    let store: &dyn crate::traits::SessionStore = h.stores.as_ref();
+    let sessions = store
+        .list_sessions(SessionKind::Dashboard, &subject)
+        .await
+        .unwrap_or_default();
+    sessions
+        .into_iter()
+        .map(|detail| detail.session_hash)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_refused_end_still_cleans_the_index_entry_of_a_session_the_marker_names_an_owner_for() {
+    let Some((h, auth)) = signed_in(None).await else { unreachable!() };
+    let Ok(claims) = h.engine.tokens().verify_access(&auth.access_token).await else {
+        unreachable!()
+    };
+    let hash = marker_hash(&auth);
+    let store: &dyn crate::traits::SessionStore = h.stores.as_ref();
+    // The session record is gone while its index entry is not, and a marker names the owner.
+    assert!(
+        store
+            .delete_refresh_session(SessionKind::Dashboard, &hash)
+            .await
+            .is_ok()
+    );
+    let owner = LogoutOwner {
+        user_id: auth.user.id.clone(),
+        tenant_id: Some(auth.user.tenant_id.clone()),
+        family_id: claims.sid,
+    };
+    assert!(
+        store
+            .put_logout_pending(SessionKind::Dashboard, &hash, &owner, 900)
+            .await
+            .is_ok()
+    );
+    assert!(listed(&h, &auth).await.contains(&hash));
+
+    // The end of the sign-in is refused, so only the session's own cleanup can drop the entry.
+    h.stores.fail_next_family_removals(1);
+    assert!(
+        h.engine
+            .logout(&auth.access_token, &auth.refresh_token)
+            .await
+            .is_err()
+    );
+    assert!(!listed(&h, &auth).await.contains(&hash));
+}
+
+#[tokio::test]
+async fn a_logout_whose_record_and_stale_removal_are_refused_answers_an_error_and_keeps_the_owner()
+{
+    let Some((h, auth)) = signed_in(None).await else { unreachable!() };
+    let Ok(claims) = h.engine.tokens().verify_access(&auth.access_token).await else {
+        unreachable!()
+    };
+    let hash = marker_hash(&auth);
+    // The owner's record is refused, then the claim on it, then the read that would show no
+    // marker is left. Everything after that goes through.
+    h.stores.fail_logout_pending_ops(0, 3);
+    let attempt = h
+        .engine
+        .logout(&auth.access_token, &auth.refresh_token)
+        .await;
+    assert!(attempt.is_err());
+    let owner = LogoutOwner {
+        user_id: auth.user.id.clone(),
+        tenant_id: Some(auth.user.tenant_id.clone()),
+        family_id: claims.sid,
+    };
+    let marker = h.stores.peek_logout_pending(SessionKind::Dashboard, &hash);
+    assert_eq!(marker, Some((owner, 900)));
+}

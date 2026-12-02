@@ -173,3 +173,33 @@ async fn a_rotation_after_a_refused_logout_mints_no_working_access_token() {
     let checked = h.engine.tokens().verify_access(&next.access_token).await;
     assert!(matches!(checked, Err(AuthError::TokenRevoked)));
 }
+
+#[tokio::test]
+async fn an_exchanged_token_logout_prunes_the_listing_of_the_tenant_scoped_account() {
+    let Some((h, auth, _sid, next)) = exchanged().await else { unreachable!() };
+    let store: &dyn SessionStore = h.stores.as_ref();
+    let subject = h.engine.session_subject(KIND, Some("t1"), &auth.user.id);
+    let listed = |sessions: Vec<crate::traits::SessionDetail>| {
+        sessions
+            .iter()
+            .any(|detail| detail.session_hash == refresh_hash(&next))
+    };
+    assert!(listed(
+        store
+            .list_sessions(KIND, &subject)
+            .await
+            .unwrap_or_default()
+    ));
+
+    assert!(h.engine.logout("", &auth.refresh_token).await.is_ok());
+    assert!(refuses_refresh(&h, &next).await);
+    // The family member is removed from the listing of the account it belongs to, which is
+    // addressed by tenant and user together: a listing under any other subject would be a
+    // different account's.
+    assert!(!listed(
+        store
+            .list_sessions(KIND, &subject)
+            .await
+            .unwrap_or_default()
+    ));
+}
