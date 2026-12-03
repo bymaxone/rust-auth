@@ -105,13 +105,13 @@ async fn a_requested_change_stores_the_normalized_address_and_the_password_finge
 }
 
 #[tokio::test]
-async fn an_account_without_a_password_fingerprints_as_the_empty_string() {
+async fn the_contract_forbids_writing_the_empty_fingerprint_that_a_passwordless_account_has() {
     let rule = contract_row()["passwordFingerprint"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
     assert!(
-        rule.ends_with("or the empty string when the account had none."),
+        rule.ends_with("A writer never produces the empty string for this record."),
         "{rule}"
     );
     let Some(h) = setup() else { unreachable!() };

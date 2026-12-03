@@ -113,8 +113,8 @@ fn the_contract_states_the_writer_and_reader_rules_this_module_implements() {
         &[
             "a logout, an eviction past the session limit",
             "the revocation of one session through the session service and a replayed refresh token",
-            "Every refresh session of the family is removed first",
-            "the entry is written only after that succeeded",
+            "A logout and an eviction remove every refresh session of the family and then write the entry",
+            "A replayed refresh token writes the entry only after the removal succeeded",
             "a record without a conforming one ends that session alone and writes nothing",
         ],
     );
