@@ -7503,8 +7503,11 @@ past the cap cannot merge until the cap is consciously bumped.)**
 
 `bymax-auth-crypto` is on the `digest 0.11` / `password-hash 0.6` generation (`hmac 0.13`,
 `sha2 0.11`, `scrypt 0.12`, `argon2 0.6`, `sha1 0.11`, `aes-gcm 0.11`), and the generation moves as a
-whole, because `deny.toml` rejects a second major of `digest`. `aes-gcm` is built without its `getrandom` feature so that `crypto-common
-0.2` adds no second `rand_core`/`getrandom` major; the crate keeps `rand 0.8` / `getrandom 0.2`.
+whole, because `deny.toml` rejects a second major of `digest`. `aes-gcm` is built without its `getrandom` feature because the crate draws its own nonces, and every
+draw goes through `getrandom` 0.4, so the crate carries one `rand_core` major, the 0.10 line the
+RustCrypto 0.11 crates require. On
+`wasm32-unknown-unknown` the `wasm-js` feature enables `getrandom/wasm_js`; 0.4 needs no
+`--cfg getrandom_backend` rustflag.
 `crates/bymax-auth-crypto/tests/known_answers.rs` is the oracle for the primitives' wire-visible
 outputs: its public-API vectors must pass unchanged across any upgrade of the generation.
 

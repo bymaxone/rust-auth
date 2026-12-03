@@ -18,17 +18,15 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # The shared HS256 codec — the EXACT verification path the native server runs, so the
-# edge and the server can never drift. `wasm-js` forwards the browser RNG backend that
-# `getrandom 0.2` (pulled transitively through `bymax-auth-crypto` for the unrelated
-# refresh-token CSPRNG) needs in order to compile on `wasm32-unknown-unknown`. The
-# verify/decode path itself uses NO randomness; enabling the feature only satisfies the
-# transitive `getrandom` backend requirement WITHOUT introducing a second `getrandom`
-# major into the production graph (the whole workspace stays on `getrandom 0.2`).
+# edge and the server can never drift. `wasm-js` forwards `getrandom`'s `wasm_js` backend
+# (Web Crypto), which `bymax-auth-crypto` needs for the unrelated refresh-token CSPRNG to
+# compile on `wasm32-unknown-unknown`; `getrandom` 0.4 selects it by feature alone, with
+# no `--cfg getrandom_backend` rustflag. The verify/decode path itself uses NO randomness.
 bymax-auth-jwt = { workspace = true, features = ["wasm-js"] }
 # The shared claim structures (`DashboardClaims`/`PlatformClaims`/`MfaTempClaims`) the
 # edge re-serializes back to JSON.
 bymax-auth-types = { workspace = true }
-# The JS boundary. wasm-bindgen 0.2 is already in the workspace graph (getrandom's `js`
+# The JS boundary. wasm-bindgen 0.2 is already in the workspace graph (getrandom's `wasm_js`
 # backend pulls it), so this adds no new major. It is the one crate whose generated glue
 # uses `unsafe`, which is why this binding relaxes to `#![deny(unsafe_op_in_unsafe_fn)]`
 # instead of `#![forbid(unsafe_code)]`.

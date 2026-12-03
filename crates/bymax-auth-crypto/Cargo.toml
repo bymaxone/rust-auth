@@ -20,15 +20,15 @@ description = "Cryptographic primitives for bymax-auth: password hashing, consta
 hmac = "0.13"
 sha2 = "0.11"
 subtle = "2.6"
-rand = "0.8"
-# `rand` and `getrandom` stay on the 0.8 / 0.2 line: salts and tokens are drawn here
-# directly, and `aes-gcm` is built without its `getrandom` feature (nonces are drawn in
-# `aead.rs`), so the `digest 0.11` line adds no second RNG major to the production
-# (non-dev) graph. (Dev-only `proptest` pulls a newer `rand`/`getrandom`; those are
-# never in a published build.) Per `getrandom`'s library guidance this crate does NOT
-# select a wasm RNG backend: the leaf `bymax-auth-wasm` binding (and this crate's own
-# wasm tests) enable `getrandom`'s browser backend to route randomness to Web Crypto.
-getrandom = "0.2"
+# Salts, tokens and AEAD nonces are drawn directly from `getrandom` (one `rand_core` major
+# in the production graph, the one `rsa` and the RustCrypto 0.11 line use). `aes-gcm` is
+# built without its `getrandom` feature (nonces are drawn in `aead.rs`). This crate does NOT
+# select a wasm RNG backend: the leaf `bymax-auth-wasm` binding (and this crate's own wasm
+# tests) enable `getrandom`'s `wasm_js` feature, which needs no `--cfg` flag in 0.4.
+getrandom = { version = "0.4", features = ["sys_rng"] }
+# `SysRng` (getrandom's `sys_rng`) and `UnwrapErr` turn an entropy failure into a panic, the
+# fail-closed behavior every draw in this crate keeps.
+rand_core = { version = "0.10", default-features = false }
 password-hash = { version = "0.6", default-features = false, features = ["phc"] }
 # `secrecy` (long-lived `SecretString` wrapping) belongs where secrets are *stored* —
 # the engine/config layer — not in these stateless primitives, which take key material
@@ -68,13 +68,13 @@ mfa = ["dep:aes-gcm", "dep:sha1", "dep:data-encoding"]
 # SHA-1 on its own, for the breach-corpus range query. SHA-1 is the corpus index there,
 # never a security primitive — passwords are still stored under the configured KDF.
 breach = ["dep:sha1"]
-# Selects `getrandom`'s browser (Web Crypto) backend so this crate — and its own
+# Selects `getrandom`'s browser (Web Crypto, `wasm_js`) backend so this crate — and its own
 # wasm tests — can build and run on `wasm32-unknown-unknown`. OFF by default: a
 # reusable library must not pick a wasm RNG backend for its consumers (it would
 # break non-Web wasm targets); the leaf `bymax-auth-wasm` binding enables this in
 # production. `getrandom` does not compile for `wasm32-unknown-unknown` until some
 # crate in the build selects a backend, so any wasm build of this crate needs it.
-wasm-js = ["getrandom/js"]
+wasm-js = ["getrandom/wasm_js"]
 
 # docs.rs renders the full host-target surface; `--cfg docsrs` enables the
 # feature-gated doc annotations. `wasm-js` is deliberately excluded — it selects a
