@@ -63,7 +63,7 @@ async fn token_method_resets_and_revokes_all_sessions() {
                     user_id: user.id.clone(),
                     email: "reset@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: password_fingerprint(&user),
                 },
                 600
             )
@@ -129,7 +129,7 @@ async fn reset_bumps_the_token_epoch_so_pre_reset_access_tokens_are_invalidated(
                     user_id: id.clone(),
                     email: "epoch@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint_of(&h, &id).await,
                 },
                 600,
             )
@@ -172,10 +172,10 @@ async fn a_rejected_new_password_leaves_the_reset_token_unspent() {
             .put_token(
                 &known,
                 &ResetContext {
-                    user_id: id,
+                    user_id: id.clone(),
                     email: "spend@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint_of(&h, &id).await,
                 },
                 600
             )
@@ -221,10 +221,10 @@ async fn token_binding_rejects_a_mismatched_email() {
             .put_token(
                 &known,
                 &ResetContext {
-                    user_id: id,
+                    user_id: id.clone(),
                     email: "bind@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint_of(&h, &id).await,
                 },
                 600
             )
