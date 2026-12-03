@@ -247,14 +247,12 @@ impl AuthEngine {
 
 /// Refuse a token whose binding no longer matches the account's password.
 ///
-/// An empty stored fingerprint means the token predates the binding — a rolling deploy, or a
-/// sibling implementation that has not taken this change — and is accepted, exactly as the
-/// reset flow accepts one: refusing them would break every change in flight for a window this
-/// narrow.
+/// An empty stored fingerprint names an account that had no password when the token was minted,
+/// so it matches only while the account still has none: the account's own fingerprint is empty
+/// exactly then, and the comparison below refuses it once a password exists, as a token whose
+/// password changed. A record with no fingerprint at all never gets here: the store answers it
+/// as an unknown token.
 fn assert_still_bound(context: &EmailChangeContext, user: &AuthUser) -> Result<(), AuthError> {
-    if context.password_fingerprint.is_empty() {
-        return Ok(());
-    }
     // Constant-time, per §24 invariant 13. Both operands are server-side, so this is the letter
     // of the invariant rather than a reachable oracle — see the twin in `password_reset.rs`.
     if super::password_reset::digest_eq(
@@ -609,7 +607,7 @@ mod tests {
                     user_id: id.clone(),
                     new_email: "new@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint_of(&h, &id).await,
                 },
                 600,
             )
@@ -719,34 +717,77 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_token_carrying_no_binding_is_accepted() {
-        // An absent fingerprint reads as "no binding", not as "binding failed". It is what a
-        // sibling implementation that has not taken this change writes, and refusing it would
-        // break every change in flight across a rolling deploy — a window this narrow is not
-        // worth an outage. The binding still holds whenever the field is present.
-        let Some(h) = setup() else { unreachable!() };
-        let id = h.seed(SeedUser::active("old@example.com", "right")).await;
-        let token = "e".repeat(64);
+    /// Plant a pending change for `user_id` whose record carries `fingerprint`.
+    async fn plant(h: &Harness, token: &str, user_id: &str, fingerprint: &str) {
         let Some(store) = h.engine.password_reset_store() else { unreachable!() };
         let stored = store
             .put_email_change(
-                &token,
+                token,
                 &EmailChangeContext {
-                    user_id: id.clone(),
+                    user_id: user_id.to_owned(),
                     new_email: "unbound@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint.to_owned(),
                 },
                 600,
             )
             .await;
         assert!(stored.is_ok());
+    }
+
+    /// The binding a token minted now for `user_id` would carry.
+    async fn fingerprint_of(h: &Harness, user_id: &str) -> String {
+        let Ok(Some(user)) = h.users.find_by_id(user_id, None).await else { unreachable!() };
+        super::super::password_reset::password_fingerprint(&user)
+    }
+
+    async fn passwordless_account(h: &Harness) -> String {
+        let created = h
+            .users
+            .create(bymax_auth_types::CreateUserData {
+                email: "nopass@example.com".to_owned(),
+                name: "N".to_owned(),
+                password_hash: None,
+                role: Some("USER".to_owned()),
+                status: Some("ACTIVE".to_owned()),
+                tenant_id: "t1".to_owned(),
+                email_verified: Some(true),
+            })
+            .await;
+        let Ok(user) = created else { unreachable!() };
+        user.id
+    }
+
+    #[tokio::test]
+    async fn an_empty_fingerprint_is_accepted_while_the_account_has_no_password() {
+        // The empty string names an account that had no password when the token was minted, so
+        // it is a binding to read, and it still holds while the account has none.
+        let Some(h) = setup() else { unreachable!() };
+        let id = passwordless_account(&h).await;
+        let token = "e".repeat(64);
+        plant(&h, &token, &id, "").await;
 
         assert!(h.engine.confirm_email_change(&token).await.is_ok());
         assert_eq!(
             stored_email(&h, &id).await.as_deref(),
             Some("unbound@example.com")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_fingerprint_is_refused_once_the_account_has_a_password() {
+        // A token minted for a passwordless account must not survive the account's first
+        // password: the password changed, so the token is stale like any other.
+        let Some(h) = setup() else { unreachable!() };
+        let id = h.seed(SeedUser::active("old@example.com", "right")).await;
+        let token = "e".repeat(64);
+        plant(&h, &token, &id, "").await;
+
+        let refused = h.engine.confirm_email_change(&token).await;
+        assert!(matches!(refused, Err(AuthError::EmailChangeTokenInvalid)));
+        assert_eq!(
+            stored_email(&h, &id).await.as_deref(),
+            Some("old@example.com")
         );
     }
 
@@ -839,7 +880,7 @@ mod tests {
             user_id: id.clone(),
             new_email: "new@example.com".to_owned(),
             tenant_id: "t1".to_owned(),
-            password_fingerprint: String::new(),
+            password_fingerprint: fingerprint_of(&h, &id).await,
         };
         assert!(
             h.stores
@@ -934,7 +975,7 @@ mod tests {
             user_id: id.clone(),
             new_email: "contested@example.com".to_owned(),
             tenant_id: "t1".to_owned(),
-            password_fingerprint: String::new(),
+            password_fingerprint: fingerprint_of(&h, &id).await,
         };
         assert!(
             h.stores
@@ -974,7 +1015,7 @@ mod tests {
             user_id: id.clone(),
             new_email: "attacker@example.com".to_owned(),
             tenant_id: "t1".to_owned(),
-            password_fingerprint: String::new(),
+            password_fingerprint: fingerprint_of(&h, &id).await,
         };
         assert!(
             h.stores

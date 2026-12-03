@@ -492,6 +492,30 @@ mod cross {
     }
 
     #[test]
+    fn each_verifier_refuses_a_hash_tagged_with_the_other_algorithm() {
+        // `verify_phc` accepts when any compiled verifier accepts, so each verifier must refuse
+        // a hash tagged with the other algorithm even though the password is right.
+        use password_hash::{PasswordVerifier, phc::PasswordHash};
+
+        /// `Some(accepted)` when `phc` parses, `None` when it does not.
+        fn accepted(verifier: &dyn PasswordVerifier<PasswordHash>, phc: &str) -> Option<bool> {
+            let parsed = PasswordHash::new(phc).ok()?;
+            Some(verifier.verify_password(b"pw", &parsed).is_ok())
+        }
+
+        let scrypt_phc = hash(b"pw", &PasswordParams::default()).unwrap_or_default();
+        let argon_phc = hash(b"pw", &argon2_params()).unwrap_or_default();
+        let scrypt = ::scrypt::Scrypt::new();
+        let argon = ::argon2::Argon2::default();
+
+        assert_eq!(accepted(&argon, &scrypt_phc), Some(false));
+        assert_eq!(accepted(&scrypt, &argon_phc), Some(false));
+        // Each hash verifies under its own verifier, so the refusals above are the tag.
+        assert_eq!(accepted(&scrypt, &scrypt_phc), Some(true));
+        assert_eq!(accepted(&argon, &argon_phc), Some(true));
+    }
+
+    #[test]
     fn cross_algorithm_hash_is_stale() {
         // With Argon2id active, a stored scrypt hash is stale (and vice versa) — the
         // algorithm-migration trigger of rehash-on-verify.

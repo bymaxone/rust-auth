@@ -3,10 +3,9 @@
 
 use super::*;
 
-/// An account with no local password fingerprints as the empty string, which the consume
-/// path reads as "no binding". That is the right reading: there was no password to bind to,
-/// and a proof minted then is invalidated the moment one is set — because the fingerprint
-/// computed at consume time will no longer be empty.
+/// An account with no local password fingerprints as the empty string, a value like any other:
+/// a proof minted then is invalidated the moment a password is set, because the fingerprint
+/// computed at consume time is no longer empty.
 #[test]
 fn a_passwordless_account_fingerprints_as_empty() {
     let mut user = AuthUser {
@@ -312,43 +311,150 @@ async fn change_password_refuses_a_new_password_the_screen_rejects() {
 
 #[tokio::test]
 async fn apply_reset_skips_the_hook_for_a_vanished_subject() {
-    // A reset whose bound context points at a user id that no longer resolves still
+    // Applying a reset whose context points at a user id that no longer resolves still
     // succeeds (password update + revoke run on the id), and the hook projection is
-    // skipped — covering the `None` arm of the hook user lookup.
+    // skipped — covering the `None` arm of the hook user lookup. The proof check refuses such
+    // a context before this point, so the step is driven directly.
     let Some(h) = token_harness() else { unreachable!() };
-    // Seed a real account so the email/tenant binding matches, then plant a token whose
-    // stored user_id is a non-existent id.
     let _ = h.seed(SeedUser::active("vanish@example.com", "pw")).await;
-    let token = "1".repeat(64);
+    let context = ResetContext {
+        user_id: "ghost-user-id".to_owned(),
+        email: "vanish@example.com".to_owned(),
+        tenant_id: "t1".to_owned(),
+        password_fingerprint: String::new(),
+    };
+    assert!(
+        h.engine
+            .apply_password_reset(&context, "glidingwalnut42")
+            .await
+            .is_ok()
+    );
+}
+
+fn reset_input(email: &str, password: &str) -> ResetPasswordInput {
+    ResetPasswordInput {
+        email: email.to_owned(),
+        tenant_id: Some("t1".to_owned()),
+        new_password: password.to_owned(),
+        token: None,
+        otp: None,
+        verified_token: None,
+    }
+}
+
+async fn passwordless_user(h: &Harness, email: &str) -> String {
+    let created = h
+        .users
+        .create(CreateUserData {
+            email: email.to_owned(),
+            name: "No Password".to_owned(),
+            password_hash: None,
+            role: None,
+            status: Some("ACTIVE".to_owned()),
+            tenant_id: "t1".to_owned(),
+            email_verified: Some(true),
+        })
+        .await;
+    let Ok(user) = created else { unreachable!() };
+    user.id
+}
+
+fn empty_binding(id: &str, email: &str) -> ResetContext {
+    ResetContext {
+        user_id: id.to_owned(),
+        email: email.to_owned(),
+        tenant_id: "t1".to_owned(),
+        password_fingerprint: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_proof_minted_for_a_passwordless_account_is_refused_once_it_has_a_password() {
+    // An empty binding names an account with no password. A reset or verified proof minted
+    // then must die with the account's first password, as one minted against a password dies
+    // when it changes, or a link read from a mailbox keeps working after the owner set a
+    // password to close it.
+    let Some(h) = token_harness() else { unreachable!() };
+    let email = "later@example.com";
+    let id = passwordless_user(&h, email).await;
+    let context = empty_binding(&id, email);
+    let (link, verified) = ("1".repeat(64), "2".repeat(64));
+    assert!(h.stores.put_token(&link, &context, 600).await.is_ok());
+    assert!(
+        h.stores
+            .put_verified(&verified, &context, 600)
+            .await
+            .is_ok()
+    );
+
+    let hash = h.engine.passwords().hash("ownerchosen456").await;
+    let Ok(hash) = hash else { unreachable!() };
+    assert!(h.users.update_password(&id, "t1", &hash).await.is_ok());
+
+    let by_link = ResetPasswordInput {
+        token: Some(link),
+        ..reset_input(email, "attackerchosen789")
+    };
+    assert!(matches!(
+        h.engine.reset_password(by_link, &ctx()).await,
+        Err(AuthError::PasswordResetTokenInvalid)
+    ));
+    let by_verified = ResetPasswordInput {
+        verified_token: Some(verified),
+        ..reset_input(email, "attackerchosen789")
+    };
+    assert!(matches!(
+        h.engine.reset_password(by_verified, &ctx()).await,
+        Err(AuthError::PasswordResetTokenInvalid)
+    ));
+    assert!(login_ok(&h, email, "ownerchosen456").await.is_some());
+}
+
+#[tokio::test]
+async fn a_proof_minted_for_a_passwordless_account_works_while_it_has_none() {
+    let Some(h) = token_harness() else { unreachable!() };
+    let email = "still-none@example.com";
+    let id = passwordless_user(&h, email).await;
+    let link = "3".repeat(64);
+    assert!(
+        h.stores
+            .put_token(&link, &empty_binding(&id, email), 600)
+            .await
+            .is_ok()
+    );
+
+    let input = ResetPasswordInput {
+        token: Some(link),
+        ..reset_input(email, "glidingwalnut42")
+    };
+    assert!(h.engine.reset_password(input, &ctx()).await.is_ok());
+    assert!(login_ok(&h, email, "glidingwalnut42").await.is_some());
+}
+
+#[tokio::test]
+async fn an_empty_binding_does_not_match_an_account_that_no_longer_resolves() {
+    // A vanished account has no fingerprint at all, which is not the empty fingerprint of an
+    // account without a password: nothing may be reset on its behalf.
+    let Some(h) = token_harness() else { unreachable!() };
+    let _ = h.seed(SeedUser::active("gone@example.com", "pw")).await;
+    let link = "4".repeat(64);
     assert!(
         h.stores
             .put_token(
-                &token,
-                &ResetContext {
-                    user_id: "ghost-user-id".to_owned(),
-                    email: "vanish@example.com".to_owned(),
-                    tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
-                },
+                &link,
+                &empty_binding("ghost-user-id", "gone@example.com"),
                 600
             )
             .await
             .is_ok()
     );
-    assert!(
-        h.engine
-            .reset_password(
-                ResetPasswordInput {
-                    email: "vanish@example.com".to_owned(),
-                    tenant_id: Some("t1".to_owned()),
-                    new_password: "glidingwalnut42".to_owned(),
-                    token: Some(token),
-                    otp: None,
-                    verified_token: None,
-                },
-                &ctx()
-            )
-            .await
-            .is_ok()
-    );
+
+    let input = ResetPasswordInput {
+        token: Some(link),
+        ..reset_input("gone@example.com", "glidingwalnut42")
+    };
+    assert!(matches!(
+        h.engine.reset_password(input, &ctx()).await,
+        Err(AuthError::PasswordResetTokenInvalid)
+    ));
 }

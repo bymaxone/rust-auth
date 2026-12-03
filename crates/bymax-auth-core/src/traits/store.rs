@@ -1000,10 +1000,9 @@ pub struct ResetContext {
     /// binding makes the first completed rotation invalidate all of them, with no per-user
     /// index to keep in step.
     ///
-    /// Empty when the account had no password at issue time. **Absent** on a record written by
-    /// an older build, or by a sibling that has not taken this change, which `serde` reads as
-    /// empty — accepted as "no binding" so a rolling deploy does not break resets in flight.
-    #[serde(default)]
+    /// Empty when the account had no password at issue time. Required on the wire: a record
+    /// without it, or with a value that is not a string, fails to deserialize, and the store
+    /// answers it as it answers an unknown token, so no token is ever read as unbound.
     pub password_fingerprint: String,
 }
 
@@ -1025,9 +1024,8 @@ pub struct EmailChangeContext {
     ///
     /// Binds the token to that password exactly as [`ResetContext`] does: an attacker who
     /// plants a change request and waits loses it the moment the victim changes their
-    /// password. An ABSENT field is read as "no binding" and accepted, so a rolling deploy
-    /// does not break the changes already in flight.
-    #[serde(default)]
+    /// password. Required on the wire exactly as it is on [`ResetContext`]: a record without it,
+    /// or with a value that is not a string, is answered as an unknown token.
     pub password_fingerprint: String,
 }
 
@@ -1676,6 +1674,28 @@ mod tests {
             RotateOutcome::Grace(_)
         ));
         assert!(matches!(RotateOutcome::Invalid, RotateOutcome::Invalid));
+    }
+
+    #[test]
+    fn reset_context_requires_a_string_fingerprint() {
+        // A record without the binding, or with one that is not a string, is not a context, so no
+        // reset token is read as unbound; the empty string is the binding of a passwordless account.
+        let parse = |fingerprint: &str| {
+            serde_json::from_str::<ResetContext>(&format!(
+                r#"{{"userId":"u1","email":"a@example.com","tenantId":"t1"{fingerprint}}}"#
+            ))
+        };
+        for unbound in [
+            "",
+            r#","passwordFingerprint":null"#,
+            r#","passwordFingerprint":7"#,
+        ] {
+            assert!(parse(unbound).is_err(), "{unbound}");
+        }
+        assert!(matches!(
+            parse(r#","passwordFingerprint":"""#),
+            Ok(ref c) if c.password_fingerprint.is_empty()
+        ));
     }
 
     #[test]

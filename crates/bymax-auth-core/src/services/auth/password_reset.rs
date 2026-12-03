@@ -602,20 +602,21 @@ impl AuthEngine {
     /// binding makes the first completed rotation, reset or authenticated change, invalidate
     /// all of them.
     ///
-    /// An empty stored fingerprint means the proof predates the binding (a rolling deploy, or a
-    /// sibling implementation that has not taken this change) and is accepted: refusing those
-    /// would break every reset in flight for a window this narrow.
+    /// An empty stored fingerprint names an account that had no password when the proof was
+    /// minted, and is compared like any other: it matches while the account still has none and
+    /// is refused once it has one. An account that no longer resolves matches nothing, an empty
+    /// binding included. A record with no fingerprint at all never gets here: the store answers
+    /// it as an unknown token.
     async fn assert_proof_still_bound(&self, context: &ResetContext) -> Result<(), AuthError> {
-        if context.password_fingerprint.is_empty() {
-            return Ok(());
-        }
-        let current = self
+        let Some(user) = self
             .user_repository()
             .find_by_id(&context.user_id, Some(&context.tenant_id))
             .await
             .map_err(map_repository_error)?
-            .map(|user| password_fingerprint(&user))
-            .unwrap_or_default();
+        else {
+            return Err(AuthError::PasswordResetTokenInvalid);
+        };
+        let current = password_fingerprint(&user);
 
         // Constant-time, per §24 invariant 13 ("no `==` on secret bytes anywhere"). Both operands
         // are server-side here — a stored digest against one derived from the repository row — so
