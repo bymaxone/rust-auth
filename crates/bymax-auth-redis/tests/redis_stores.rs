@@ -15,6 +15,8 @@ mod common;
 mod email_change_record;
 #[path = "redis_stores/family_race.rs"]
 mod family_race;
+#[path = "redis_stores/fingerprint_required.rs"]
+mod fingerprint_required;
 #[path = "redis_stores/grace_successor.rs"]
 mod grace_successor;
 #[path = "redis_stores/logout_pending.rs"]
@@ -1925,6 +1927,27 @@ async fn engine_runs_password_reset_via_token_against_redis() {
             .is_ok()
     );
     let Some(reset_stores) = redis.stores() else { return };
+    // Bound to the registered account's password: an empty binding is only valid for an account
+    // that has none.
+    let Ok(Some(account)) = bymax_auth_core::traits::UserRepository::find_by_id(
+        users.as_ref(),
+        &auth.user.id,
+        Some("t1"),
+    )
+    .await
+    else {
+        return;
+    };
+    let fingerprint: String = bymax_auth_crypto::mac::sha256(
+        account
+            .password_hash
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .iter()
+    .map(|byte| format!("{byte:02x}"))
+    .collect();
     assert!(
         reset_stores
             .put_token(
@@ -1933,7 +1956,7 @@ async fn engine_runs_password_reset_via_token_against_redis() {
                     user_id: auth.user.id.clone(),
                     email: "reset@example.com".to_owned(),
                     tenant_id: "t1".to_owned(),
-                    password_fingerprint: String::new(),
+                    password_fingerprint: fingerprint,
                 },
                 600,
             )

@@ -22,7 +22,7 @@
     "A case that needs an ill-formed string states it as UTF-16 code units beside its `case`, for",
     "example `unpairedSurrogateCodeUnits: [55296]`, and each library's test builds the string itself."
   ],
-  "version": 9,
+  "version": 10,
   "hmacKeyDerivation": {
     "$comment": [
       "The identifier-hashing key both sides derive from the identifier secret, and one",
@@ -1218,9 +1218,9 @@
       "key": "rvs:{sid} on the dashboard plane, prvs:{sid} on the platform plane",
       "value": "1",
       "ttl": "the configured access-token lifetime in seconds, rounded up, plus 60",
-      "writer": "whatever ends a sign-in: a logout, an eviction past the session limit, the revocation of one session through the session service and a replayed refresh token. Every refresh session of the family is removed first, and the entry is written only after that succeeded. A logout, an eviction and a single revocation take the family id from the session's own record, and a record without a conforming one ends that session alone and writes nothing; a replayed refresh token takes it from the consumed-token marker",
+      "writer": "whatever ends a sign-in: a logout, an eviction past the session limit, the revocation of one session through the session service and a replayed refresh token. A logout and an eviction remove every refresh session of the family and then write the entry, also when the removal was refused. A logout whose retry marker was refused writes the entry and removes the family in one script, entry first, so a refused entry leaves the sessions in place. The session service does it in one script that removes the other sessions of the family, writes the entry and then removes the named session. A replayed refresh token writes the entry only after the removal succeeded. A logout presenting a refresh token that was already exchanged takes the family id from the consumed-token marker and ends the sign-in as a logout of its live session does. Otherwise a logout, an eviction and a single revocation take the family id from the session's own record, and a record without a conforming one ends that session alone and writes nothing; a replayed refresh token takes it from the consumed-token marker",
       "reader": "every access-token and WebSocket-ticket revocation check, for a sid that conforms to accessTokenClaims.sessionClaim: an existing entry refuses, a failed read refuses, and a token without a conforming sid is not checked against this entry",
-      "$comment": "Ending one session ends its whole sign-in: grace recovery can leave two live sessions in one family, and an entry written while one of them could still refresh would have it mint tokens the revocation check refuses. So no session of the family is left able to refresh once the entry exists. A consequence: whoever revokes another session of their own current sign-in is signed out too. The sessions of other sign-ins of the account are left alone, which the per-token entry rv:{jti} cannot do for tokens whose jti nobody holds and the token epoch can only do for the whole account. The sid is a family id, not a credential, so the key carries it in the clear. Backends sharing one Redis must configure the same access-token lifetime: the writer sizes the entry from its own, and an entry shorter than the longest lifetime lets a token with the longer one be accepted again before it expires."
+      "$comment": "Ending one session ends its whole sign-in: grace recovery can leave two live sessions in one family, and an entry written while one of them could still refresh would have it mint tokens the revocation check refuses. So an ending that succeeds leaves no session of the family able to refresh. A refused removal can leave one that still does: the entry refuses the access tokens it mints only while the entry lasts. A consequence: whoever revokes another session of their own current sign-in is signed out too. The sessions of other sign-ins of the account are left alone, which the per-token entry rv:{jti} cannot do for tokens whose jti nobody holds and the token epoch can only do for the whole account. The sid is a family id, not a credential, so the key carries it in the clear. Backends sharing one Redis must configure the same access-token lifetime: the writer sizes the entry from its own, and an entry shorter than the longest lifetime lets a token with the longer one be accepted again before it expires."
     },
     "logoutPending": {
       "key": "lp:{sha256(refreshToken)} on the dashboard plane, plp:{sha256(refreshToken)} on the platform plane",
@@ -1229,11 +1229,11 @@
       "familyId": "optional; the family id the session record named, omitted from the record when it named no conforming one; a retried logout ends the access tokens of that session with it",
       "tenantId": "omitted from the record entirely when the session record carried none, always on the platform plane",
       "ttl": "the configured access-token lifetime in seconds, rounded up, and never less than 300",
-      "writer": "only a logout attempt that FAILED a revocation write and had read its owner from the live refresh session; best effort, written before the failure is raised; never written on the success path and never by a retry that read only the marker",
-      "reader": "a logout whose refresh session is gone reads the owner from this record instead",
-      "claim": "a logout that completes with no failure removes the key; when the owner came from this record the afterLogout hook fires only if that removal removed the key, so racing retries announce once; when the owner came from the live session the hook fires regardless and any stale record is removed",
-      "guarantee": "exactly-once for sequential retries; at-least-once when attempts of one logout run concurrently (attempts that all read the live session each announce on completing, and a failed attempt slower than a successful one can write its marker after that one cleared it, leaving a marker a later retry claims)",
-      "$comment": "A hint to whom a logout belonged, never a credential and never a session: it cannot authenticate anything, and the owner it names was read from the library's own session record, not from a token's claims. It exists because a failed attempt deletes the refresh session whatever else it could not write, so the retry that completes the logout would otherwise have no record to say whose it was."
+      "writer": "every logout that read its owner from the live refresh session, or for an exchanged token from a live session of its sign-in, before it removes anything; best effort, and tried once more when it was refused and a write failed; never by a retry that read only the marker",
+      "reader": "a logout whose refresh session is gone reads the owner from this record instead, and with no record from the sign-in the consumed-token marker names",
+      "claim": "a logout that completes with no failure removes the key; when the owner came from this record the afterLogout hook fires only if that removal removed the key, so racing retries announce once; when the owner came from a live session the hook fires regardless and any stale record is removed",
+      "guarantee": "exactly-once for sequential retries; at-least-once when attempts of one logout run concurrently (attempts that all read the live session each announce on completing, an attempt that finds the session gone can claim the marker of one still running, and a failed attempt slower than a successful one can write its marker after that one cleared it, leaving a marker a later retry claims)",
+      "$comment": "A hint to whom a logout belonged, never a credential and never a session: it cannot authenticate anything, and the owner it names was read from the library's own session record, not from a token's claims. It exists because a failed attempt can have deleted the refresh session, by itself or by ending its sign-in, so the retry that completes the logout would otherwise have no record to say whose it was."
     },
     "emailChangeContext": {
       "key": "ec:{sha256(token)}",
@@ -1256,10 +1256,13 @@
         "`passwordFingerprint` binds the token to the password in force when it was minted,",
         "exactly as the reset context does. An attacker who plants a change request and waits",
         "loses it the moment the victim changes their password — which is the first thing a",
-        "victim does. An ABSENT field is read as 'no binding' and accepted, so a rolling deploy",
-        "does not break the changes already in flight."
+        "victim does. The field is REQUIRED: a record without it, or with a non-string value, is",
+        "refused exactly like an unknown token (`auth.email_change_token_invalid`), so no record",
+        "escapes the binding by omission. The empty string is not a missing field, but an account",
+        "with no password cannot request an address change, so a writer never produces it here; a",
+        "reader accepts it as a value, not as an absence."
       ],
-      "passwordFingerprint": "sha256 of the account's password hash when the token was minted, or the empty string when the account had none."
+      "passwordFingerprint": "sha256 of the account's password hash when the token was minted. A writer never produces the empty string for this record."
     },
     "passwordResetContext": {
       "key": "pw_reset:{sha256(token)}",
@@ -1269,7 +1272,7 @@
         "tenantId",
         "passwordFingerprint"
       ],
-      "passwordFingerprint": "sha256 of the account's password hash at the moment the token was minted, or the empty string when the account had none. Several reset tokens can be alive at once, and completing one used to leave the rest valid — the wrong end state exactly when it matters, since a victim resetting BECAUSE an attacker read a link from their mailbox had not closed the link the attacker read. The binding makes the first completed reset invalidate all of them, with no per-user index to keep in step. An ABSENT field is read as 'no binding' and accepted, so a rolling deploy does not break the resets already in flight."
+      "passwordFingerprint": "sha256 of the account's password hash at the moment the token was minted, or the empty string when the account had none. Several reset tokens can be alive at once, and completing one used to leave the rest valid — the wrong end state exactly when it matters, since a victim resetting BECAUSE an attacker read a link from their mailbox had not closed the link the attacker read. The binding makes the first completed reset invalidate all of them, with no per-user index to keep in step. The field is REQUIRED: a record without it, or with a non-string value, is refused exactly like an unknown token (`auth.password_reset_token_invalid`), so no record escapes the binding by omission. The empty string is not a missing field: it is the value for an account that had no password when the token was minted, and it is compared like any other value: accepted while the account still has no password, refused like a stale token once it has one."
     },
     "oauthState": {
       "key": "os:{sha256(state)}",

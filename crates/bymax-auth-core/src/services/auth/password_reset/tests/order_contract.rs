@@ -101,10 +101,10 @@ async fn judge_answers() -> BTreeSet<String> {
     let id = th.seed(SeedUser::active(EMAIL, "old-pw")).await;
     let token = "c".repeat(64);
     let context = ResetContext {
-        user_id: id,
+        user_id: id.clone(),
         email: EMAIL.to_owned(),
         tenant_id: "t1".to_owned(),
-        password_fingerprint: String::new(),
+        password_fingerprint: fingerprint_of(&th, &id).await,
     };
     assert!(th.stores.put_token(&token, &context, 600).await.is_ok());
     let _ = oh.seed(SeedUser::active(EMAIL, "old-pw")).await;
