@@ -23,6 +23,14 @@ mod scrypt;
 
 use crate::CryptoError;
 
+/// A fresh 16-byte salt from the OS CSPRNG, the length both PHC writers record.
+#[cfg(any(feature = "scrypt", feature = "argon2"))]
+fn random_salt() -> [u8; 16] {
+    let mut salt = [0u8; 16];
+    crate::token::fill_secure(&mut salt);
+    salt
+}
+
 /// The KDF used to hash a new password. Verification accepts any supported algorithm
 /// regardless of which one is active here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

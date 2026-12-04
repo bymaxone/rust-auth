@@ -509,8 +509,10 @@ pub trait AuthHooks: Send + Sync {
         Ok(())
     }
 
-    /// Called when the session manager evicts a session to make room for a new one (FIFO).
-    /// `evicted_session_hash` is the stored hash, never the raw token.
+    /// Called when the session manager evicts a session to make room for a new one (FIFO),
+    /// once that session is removed or found already gone; a session the store refused to
+    /// remove is still live and is not reported. `evicted_session_hash` is the stored hash,
+    /// never the raw token.
     async fn on_session_evicted(
         &self,
         user_id: &str,
@@ -626,8 +628,7 @@ mod tests {
 
     #[tokio::test]
     async fn noop_fire_and_forget_defaults_all_succeed() {
-        // Every notification hook must be a no-op success on the default impl; this covers
-        // all eleven default bodies.
+        // A notification hook left on its default must be a no-op success.
         let hooks = NoOpAuthHooks;
         let user = safe_user();
         let c = ctx();
@@ -647,6 +648,12 @@ mod tests {
         );
         assert!(hooks.after_invitation_accepted(&user, &c).await.is_ok());
         assert!(hooks.on_new_session(&user, &session(), &c).await.is_ok());
+        assert!(
+            hooks
+                .on_refresh_token_reuse_detected("u1", "family", &c)
+                .await
+                .is_ok()
+        );
         assert!(hooks.on_session_evicted("u1", "hash", &c).await.is_ok());
         let event = WorkspaceAuditEvent {
             tenant_id: "t1".into(),

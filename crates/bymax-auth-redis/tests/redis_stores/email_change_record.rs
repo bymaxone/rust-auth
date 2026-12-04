@@ -1,8 +1,7 @@
 //! The pending address change against `recordEncodings.emailChangeContext` of the shared
 //! contract, at a real Redis: written under the key the contract gives it with exactly the fields
-//! it names, read back from the form a build that does not bind writes, and consumed once. A
-//! child module of the combined store suite, so it reuses that suite's container harness and
-//! fixtures.
+//! it names. The password binding it carries is pinned in `fingerprint_required`. A child module
+//! of the combined store suite, so it reuses that suite's container harness and fixtures.
 
 use std::collections::BTreeSet;
 
@@ -76,36 +75,4 @@ async fn the_record_is_written_under_the_contract_key_with_the_contract_fields()
             .iter()
             .all(|k| !k.contains("ec-secret"))
     );
-}
-
-#[tokio::test]
-async fn a_record_without_the_fingerprint_is_read_as_unbound_and_consumed_once() {
-    let Some(redis) = common::try_start().await else {
-        return;
-    };
-    let Some(stores) = redis.stores() else { unreachable!() };
-    // The record as the contract names it, less the field it says may be absent.
-    let record: serde_json::Map<String, serde_json::Value> = contract_fields()
-        .into_iter()
-        .filter(|field| field != "passwordFingerprint")
-        .map(|field| {
-            let value = format!("{field}-value");
-            (field, serde_json::Value::String(value))
-        })
-        .collect();
-    assert_eq!(record.len() + 1, contract_fields().len(), "{record:?}");
-    let planted = serde_json::Value::Object(record).to_string();
-    assert!(redis.set_raw(&contract_key("ec-planted"), &planted).await);
-
-    assert!(matches!(
-        stores.consume_email_change("ec-planted").await,
-        Ok(Some(c)) if c.user_id == "userId-value"
-            && c.new_email == "newEmail-value"
-            && c.tenant_id == "tenantId-value"
-            && c.password_fingerprint.is_empty()
-    ));
-    assert!(matches!(
-        stores.consume_email_change("ec-planted").await,
-        Ok(None)
-    ));
 }

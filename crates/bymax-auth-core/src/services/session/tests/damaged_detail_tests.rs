@@ -234,6 +234,20 @@ impl SessionStore for DamagedDetails {
         self.inner.revoke_all(kind, subject_hash).await
     }
 
+    async fn find_consumed_family(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, AuthError> {
+        self.inner.find_consumed_family(kind, token_hash).await
+    }
+    async fn delete_refresh_session(
+        &self,
+        kind: SessionKind,
+        token_hash: &str,
+    ) -> Result<(), AuthError> {
+        self.inner.delete_refresh_session(kind, token_hash).await
+    }
     async fn find_family_owner(
         &self,
         kind: SessionKind,

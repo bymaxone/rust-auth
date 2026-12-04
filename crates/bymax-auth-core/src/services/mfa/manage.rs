@@ -65,8 +65,9 @@ impl MfaService {
     /// scoped to the caller's own account, and who may reset whom is a question only the host
     /// application can answer.
     ///
-    /// Idempotent: resetting an account with no second factor is a no-op, so a support desk
-    /// retrying is not told a job already done has failed.
+    /// Resetting an account that has no second factor succeeds and ends its sessions, so a
+    /// support desk repeating a reset that cleared the factor and could not end them completes
+    /// it. Such a call sends no notification and fires no `after_mfa_disabled`.
     ///
     /// Three things happen beyond clearing the record, and none of them are optional:
     ///
@@ -98,10 +99,26 @@ impl MfaService {
         let view = self.fetch_user_mfa(user_id, ctx, tenant_id).await?;
         if !view.mfa_enabled {
             tracing::info!(target: "bymax_auth::mfa", event = "RUST_AUTH_MFA_RESET_NOTHING_TO_REMOVE", "reset_mfa: no second factor to remove");
-            return Ok(());
+            return self.end_every_session(user_id, ctx, tenant_id).await;
         }
         self.transition_mfa_record(user_id, ctx, tenant_id, |_| Some((false, None, None)))
             .await?;
+        self.end_every_session(user_id, ctx, tenant_id).await?;
+        tracing::warn!(target: "bymax_auth::mfa", event = "RUST_AUTH_MFA_RESET_ADMINISTRATIVE", "reset_mfa: MFA removed administratively");
+        // No request context: this call does not come from one. Empty rather than invented, so a
+        // host logging the hook cannot mistake a placeholder for an address someone connected
+        // from.
+        self.notify_disabled(&view, user_id, "", "");
+        Ok(())
+    }
+
+    /// Revoke every refresh session of the account, then advance its token epoch.
+    async fn end_every_session(
+        &self,
+        user_id: &str,
+        ctx: MfaContext,
+        tenant_id: Option<&str>,
+    ) -> Result<(), AuthError> {
         let subject = self.session_subject(ctx, tenant_id, user_id);
         self.session_store
             .revoke_all(session_kind(ctx), &subject)
@@ -109,11 +126,6 @@ impl MfaService {
         self.session_store
             .bump_epoch(session_kind(ctx), &subject)
             .await?;
-        tracing::warn!(target: "bymax_auth::mfa", event = "RUST_AUTH_MFA_RESET_ADMINISTRATIVE", "reset_mfa: MFA removed administratively");
-        // No request context: this call does not come from one. Empty rather than invented, so a
-        // host logging the hook cannot mistake a placeholder for an address someone connected
-        // from.
-        self.notify_disabled(&view, user_id, "", "");
         Ok(())
     }
 

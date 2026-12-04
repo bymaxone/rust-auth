@@ -9,7 +9,8 @@ impl SessionService {
     /// one removes its whole sign-in, so after the first removal the index is read again before
     /// each further live victim, which is ended only if that read shows more than `cap`; a chosen
     /// session already gone with an earlier one's sign-in still fires the eviction hook. A victim
-    /// that cannot be removed is not replaced.
+    /// that cannot be removed is not replaced, and the hook does not fire for it: it is still
+    /// live, so a later sign-in that does remove it is the one that reports it.
     pub(super) async fn evict(
         &self,
         subject: &str,
@@ -27,7 +28,9 @@ impl SessionService {
                 }
                 self.evict_one(subject, victim, &mut removed).await;
             }
-            self.fire_session_evicted(user_id, victim, ctx);
+            if removed.contains(victim) {
+                self.fire_session_evicted(user_id, victim, ctx);
+            }
         }
     }
 
@@ -62,13 +65,13 @@ impl SessionService {
     /// the operation that scheduled it. One a concurrent logout already removed counts as gone.
     async fn evict_one(&self, subject: &str, victim: &str, removed: &mut Vec<String>) {
         match self.end_session(subject, victim, removed).await {
-            Ok(_) => {}
+            Ok(()) => {}
             Err(AuthError::SessionNotFound) => removed.push(victim.to_owned()),
             Err(error) => {
                 // Swallowed, but visible: a store that keeps refusing the eviction is a cap that
                 // is not being enforced, which reads as "no error" on every response.
                 let cause = crate::services::failure_cause(&error);
-                tracing::warn!(
+                tracing::error!(
                     event = "RUST_AUTH_SESSION_EVICTION_FAILED",
                     cause,
                     "sessions: eviction of an over-cap session failed"
