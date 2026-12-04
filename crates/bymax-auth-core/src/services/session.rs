@@ -283,9 +283,9 @@ impl SessionService {
     /// Evict one session of `subject`, ownership-checked, and then the rest of its sign-in,
     /// access tokens included. The family is read first, from the record the removal deletes, and
     /// used only once the removal has shown the session to be the subject's. A record naming no
-    /// family, or one that cannot be decoded, ends alone. A record the store cannot answer for ends nothing: the failure is returned
-    /// before the removal, so a retry can still find the family. Every hash this removes is
-    /// appended to `removed`, also when a later step fails.
+    /// family, or one that cannot be decoded, ends alone. A record the store cannot answer for
+    /// ends nothing: the failure is returned before the removal, so a retry can still find the
+    /// family. Every hash this removes is appended to `removed`, also when a later step fails.
     async fn end_session(
         &self,
         subject: &str,
