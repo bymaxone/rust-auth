@@ -810,6 +810,7 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_ACCESS_DENIED_UNAVAILABLE` | warn | The `access.denied` counter store could not answer, so no event was emitted (once per window) |
 | `RUST_AUTH_ACCOUNT_REMOVAL_COUNTERS_NOT_BUMPED` | warn | An account removal committed but some workspace membership counters were not bumped |
 | `RUST_AUTH_ACCOUNT_STATUS_CACHE_INVALIDATION_FAILED` | error | Invalidating the account-status cache failed |
+| `RUST_AUTH_ACCOUNT_STATUS_CACHE_WRITE_FAILED` | error | Caching the account status after a repository read failed; the request went on with the repository answer |
 | `RUST_AUTH_API_KEY_AUDIT_HOOK_FAILED` | error | The API-key audit hook returned an error |
 | `RUST_AUTH_API_KEY_AUDIT_HOOK_TIMEOUT` | error | The API-key audit hook exceeded its timeout ceiling |
 | `RUST_AUTH_API_KEY_LAST_USED_FLUSH_FAILED` | warn | The background flush of API-key last-used timestamps failed; the next round retries |
