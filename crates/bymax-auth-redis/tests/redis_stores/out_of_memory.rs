@@ -118,3 +118,48 @@ async fn a_membership_version_bump_lands_on_a_server_over_its_memory_limit() {
         "{versions:?}"
     );
 }
+
+#[tokio::test]
+async fn wrong_codes_are_counted_on_a_server_over_its_memory_limit() {
+    const CEILING: u32 = 3;
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    let purpose = OtpPurpose::EmailVerification;
+    assert!(stores.put(purpose, "u1", "123456", 600).await.is_ok());
+    exhaust(&redis).await;
+
+    for guess in 0..CEILING {
+        let outcome = stores.verify(purpose, "u1", "000000", CEILING).await;
+        assert!(
+            matches!(outcome, Err(AuthError::OtpInvalid)),
+            "wrong guess {guess} answered {outcome:?}"
+        );
+    }
+    let outcome = stores.verify(purpose, "u1", "123456", CEILING).await;
+    assert!(
+        matches!(outcome, Err(AuthError::OtpMaxAttempts)),
+        "the right code after {CEILING} wrong ones answered {outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failure_is_counted_on_a_server_over_its_memory_limit() {
+    const WINDOW: u64 = 60;
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    assert_eq!(stores.record_failure("known", WINDOW).await.ok(), Some(1));
+    exhaust(&redis).await;
+
+    assert_eq!(stores.record_failure("known", WINDOW).await.ok(), Some(2));
+    assert_eq!(stores.record_failure("known", WINDOW).await.ok(), Some(3));
+    assert_eq!(stores.record_failure("fresh", WINDOW).await.ok(), Some(1));
+    assert!(stores.is_locked("known", 3).await.unwrap_or(false));
+    for key in ["auth:lf:known", "auth:lf:fresh"] {
+        let ttl = redis.ttl(key).await;
+        assert!((1..=60).contains(&ttl), "{key} ttl {ttl}");
+    }
+}

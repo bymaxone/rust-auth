@@ -5332,7 +5332,7 @@ Guarantees the lockout window starts at the **first** failure and never slides f
 
 - **KEYS** — `[1]` `lf:{hmac(dashboard:tenant:email)}`.
 - **ARGV** — `[1]` window TTL (s).
-- **Contract:** `INCR KEYS[1]`; **if result == 1 then `EXPIRE KEYS[1] ARGV[1]`**; return the counter. TTL is set only on the 0→1 transition; subsequent failures never extend it.
+- **Contract:** `PTTL KEYS[1]`, then `PEXPIRE KEYS[1]` with that TTL (the window when the key has none), so the `INCR` that follows is not refused at the memory limit (§12.5.12); `INCR KEYS[1]`; **if result == 1 then `EXPIRE KEYS[1] ARGV[1]`**; return the counter. The window is set only on the 0→1 transition; subsequent failures never extend it.
 - **Rust mapping:** `i64` (new counter). `BruteForceStore::is_locked` compares against `max_attempts`; `record_failure` returns the counter so the caller can attach a `Retry-After` derived from `remaining_lockout_secs` when the threshold is crossed.
 
 #### 12.5.5 `otp_verify` — verify + attempts + consume
@@ -5344,7 +5344,7 @@ Makes "check the ceiling, compare the code, bump attempts, consume on success" a
 - **Contract:** returns `{ tag, storedCode }`.
   1. `HGET KEYS[1] code`. If absent → **return `{"EXPIRED", ""}`** ⇒ `AuthError::OtpExpired`.
   2. `HGET KEYS[1] attempts`. An absent field counts as `0`. A present one counts as its value only when it is `0` or spells a positive integer of at most 18 characters with no sign and no leading zero; anything else, a negative value included, counts as `max_attempts`. If the count is `>= ARGV[2]` → `DEL KEYS[1]`; **return `{"MAX", ""}`** ⇒ `AuthError::OtpMaxAttempts`.
-  3. Plain compare of submitted against stored: on a match `DEL KEYS[1]`, otherwise `HINCRBY KEYS[1] attempts 1`, which leaves the TTL as it was. **Return `{"PRESENT", storedCode}`**.
+  3. Plain compare of submitted against stored: on a match `DEL KEYS[1]`, otherwise `HDEL KEYS[1] '-'` and `HINCRBY KEYS[1] attempts 1` (the `HDEL` is a write Redis does not refuse for memory, §12.5.12), which leave the TTL as it was. **Return `{"PRESENT", storedCode}`**.
 - **Rust mapping:** on `PRESENT` the authoritative comparison is re-done in Rust in constant time via `subtle` (§17) ⇒ success or `AuthError::OtpInvalid`. A bump never extends the OTP lifetime, so guessing cannot buy time.
 
 #### 12.5.6 `membership_cache_fill` and `membership_cache_bump` — the workspace-membership cache
@@ -5412,15 +5412,17 @@ An invitation is three structures and a counter (§12.4), shared with nest-auth 
 - **The inviter counter** is the `brute_force_incr` script on a `winvrl:` key: `INCR`, and `EXPIRE` to 3600 s on the first increment only.
 - **Rust mapping:** `PublishOutcome::{ Published, Lost, Full }`; `remove` returns whether the index named the record; `read_record` answers `None` for a value that is not a record (`InvitationRecord::parse`). The scenarios run through one runner (`testing::workspace_invitation_scenarios`) against both `InMemoryWorkspaceInvitations` and a real Redis, and the contract's key vectors are replayed against the keys the Redis store writes.
 
-#### 12.5.12 Revoking writes on a server at its memory limit
+#### 12.5.12 Revoking and counting writes on a server at its memory limit
 
-Redis refuses a script at its first write that may take memory when it is over `maxmemory` under `noeviction`, and only there: once a write has run, the rest of the script runs. A plain `SET` is refused the same way, and a refused revocation leaves a token in use that the caller meant to end. So every write that revokes opens with an `EXPIRE` on its own key: a write Redis does not refuse for memory. `set_revocation` and `bump_epoch` are held with nest-auth's `SET_REVOCATION_LUA` and `BUMP_EPOCH_LUA`, and the entry write of `revoke_family` with `REVOKE_FAMILY_LUA`.
+Redis refuses a script at its first write that may take memory when it is over `maxmemory` under `noeviction`, and only there: once a write has run, the rest of the script runs. A plain `SET` is refused the same way, and a refused revocation leaves a token in use that the caller meant to end. So every write that revokes opens with an `EXPIRE` on its own key: a write Redis does not refuse for memory. The two writes that count a guess open with a write of the same kind, because a guess that is not counted lets the attempt ceiling be passed. `set_revocation` and `bump_epoch` are held with nest-auth's `SET_REVOCATION_LUA` and `BUMP_EPOCH_LUA`, and the entry write of `revoke_family` with `REVOKE_FAMILY_LUA`; `otp_verify` is held byte for byte.
 
 - **`set_revocation`** — **KEYS** `[1]` the entry; **ARGV** `[1]` its value, `[2]` its lifetime (s, at least 1). **Contract:** `EXPIRE KEYS[1] ARGV[2]`, then `SET KEYS[1] ARGV[1] EX ARGV[2]`. The lifetime is floored at one second, because `EXPIRE key 0` deletes the key.
 - **`bump_epoch`** — **KEYS** `[1]` `ep:`/`pep:{hmac(userSubject)}`; **ARGV** `[1]` the retention. **Contract:** `EXPIRE KEYS[1] ARGV[1]`, `INCR KEYS[1]`, `EXPIRE KEYS[1] ARGV[1]`; return the new value. The closing `EXPIRE` gives a lifetime to an epoch the `INCR` has just created.
 - **`revoke_family` entry** — with `KEYS[2]` (the sign-in's access-revocation entry) and `ARGV[5]` its lifetime (s, at least 1). **Contract:** `EXPIRE KEYS[2] ARGV[5]`, then `SET KEYS[2] '1' EX ARGV[5]`, before any family member is removed.
 - **`membership_cache_bump`** — **KEYS** `[1]` the `wsv:`/`wmv:` counter; **ARGV** `[1]` the retention. **Contract:** `EXPIRE KEYS[1] ARGV[1]`, `INCR KEYS[1]`, `EXPIRE KEYS[1] ARGV[1]`; return the new value, so a removed member's cached access ends with the bump instead of at its TTL.
-- **Rust mapping:** `RedisStores::set_revocation`, `revoke_family_inner`, `bump_epoch_inner` and `bump_version`. A real-Redis test puts the server over a one-byte limit, proves a plain write is refused, and requires each of these writes to land.
+- **`otp_verify`** — on a wrong code, `HDEL KEYS[1] '-'` (a field the record never holds) directly before `HINCRBY KEYS[1] attempts 1`; nothing else in the script changes.
+- **`brute_force_incr`** — **Contract:** `PTTL KEYS[1]`; when it is negative, the window in milliseconds; `PEXPIRE KEYS[1]` with that value; `INCR KEYS[1]`; `EXPIRE KEYS[1] ARGV[1]` when the result is 1; return the counter. The opening `PEXPIRE` rewrites the TTL the key has, so the window does not slide, and does nothing on an absent key. A counter that exists with no TTL is given the window.
+- **Rust mapping:** `RedisStores::set_revocation`, `revoke_family_inner`, `bump_epoch_inner`, `bump_version`, `OtpStore::verify` and the `brute_force_incr` callers. A real-Redis test puts the server over a one-byte limit, proves a plain write is refused, and requires each of these writes to land.
 
 ### 12.6 Performance and operational notes
 

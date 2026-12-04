@@ -74,7 +74,7 @@ pub static BUMP_EPOCH: LazyLock<LuaScript> =
 pub static REVOKE_OWNED_SIGN_IN: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_owned_sign_in.lua")));
 
-/// `brute_force_incr` — fixed-window failure counter (section 12.5.3).
+/// `brute_force_incr` — fixed-window failure counter (sections 12.5.3 and 12.5.12).
 pub static BRUTE_FORCE_INCR: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/brute_force_incr.lua")));
 
@@ -146,6 +146,10 @@ pub static WORKSPACE_INVITATION_REMOVE: LazyLock<LuaScript> =
 /// no wrong guess is counted against a value `HINCRBY` cannot bump. `tonumber` alone is not the
 /// test, since a NaN is below every ceiling.
 ///
+/// A mismatch first runs an `HDEL` of a field the record never holds. It is a write Redis does
+/// not refuse for memory, so the `HINCRBY` after it is not refused under `noeviction` and the
+/// guess is counted (section 12.5.12).
+///
 /// The source is shared byte for byte with nest-auth, so it carries no comments of its own.
 pub static OTP_VERIFY: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/otp_verify.lua")));
@@ -171,7 +175,7 @@ mod tests {
         // The same cross-repository limit as the invitation digests below.
         assert_eq!(
             to_hex(&sha256(include_str!("lua/otp_verify.lua").as_bytes())),
-            "3040819a4b8ce00a8936b5b3005f26908d6dbed4aad1b7afa37b7f222cefe480"
+            "5738d3c07b4c8774fefa9f6a4843abb3c1d682b5435c6558c52dded9634d2bdc"
         );
     }
 

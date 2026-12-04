@@ -19,6 +19,7 @@ end
 if code == ARGV[1] then
     redis.call('DEL', KEYS[1])
 else
+    redis.call('HDEL', KEYS[1], '-')
     redis.call('HINCRBY', KEYS[1], 'attempts', 1)
 end
 return { 'PRESENT', code }
