@@ -59,8 +59,8 @@ pub static INVALIDATE_USER_SESSIONS: LazyLock<LuaScript> =
 pub static REVOKE_FAMILY: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/revoke_family.lua")));
 
-/// `set_revocation` — write an entry that revokes (`rv:`, `rvs:`/`prvs:`, `lp:`/`plp:`) so that a
-/// server at its memory limit under `noeviction` still takes it.
+/// `set_revocation` — write an entry that revokes, so that a server at its memory limit under
+/// `noeviction` still takes it.
 pub static SET_REVOCATION: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/set_revocation.lua")));
 

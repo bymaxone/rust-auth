@@ -701,7 +701,7 @@ impl RedisStores {
     /// [`script::SET_REVOCATION`] rather than a plain `SET`, so a server at its memory limit under
     /// `noeviction` still takes it: a refused revocation leaves a token in use that the caller
     /// meant to end. The floor matters because the script opens with `EXPIRE`, and `EXPIRE key 0`
-    /// deletes the entry a zero lifetime would otherwise have been refused beside.
+    /// deletes the key.
     pub(super) async fn set_revocation(
         &self,
         key: &str,
