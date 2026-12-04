@@ -9,27 +9,27 @@ use super::*;
 use crate::traits::SessionStore;
 use bymax_auth_types::AuthResult;
 
-const KIND: SessionKind = SessionKind::Dashboard;
+pub(super) const KIND: SessionKind = SessionKind::Dashboard;
 /// The default fifteen-minute access lifetime plus the sixty seconds the entry outlives it by.
-const ENTRY_TTL: u64 = 960;
+pub(super) const ENTRY_TTL: u64 = 960;
 
-fn refresh_hash(raw: &str) -> String {
+pub(super) fn refresh_hash(raw: &str) -> String {
     bymax_auth_jwt::RawRefreshToken::from_raw(raw.to_owned()).redis_hash()
 }
 
 /// The claims of a freshly issued access token.
-async fn claims_of(h: &Harness, access: &str) -> Option<DashboardClaims> {
+pub(super) async fn claims_of(h: &Harness, access: &str) -> Option<DashboardClaims> {
     h.engine.tokens().verify_access(access).await.ok()
 }
 
 /// A signed-in account and the session its access token names.
-async fn with_session() -> Option<(Harness, AuthResult, String)> {
+pub(super) async fn with_session() -> Option<(Harness, AuthResult, String)> {
     let (h, auth) = signed_in(None).await?;
     let sid = claims_of(&h, &auth.access_token).await?.sid?;
     Some((h, auth, sid))
 }
 
-fn entry(h: &Harness, sid: &str) -> Option<u64> {
+pub(super) fn entry(h: &Harness, sid: &str) -> Option<u64> {
     h.stores.peek_session_access_ttl(KIND, sid)
 }
 
@@ -163,7 +163,7 @@ async fn a_replay_whose_entry_cannot_be_written_raises_the_store_failure() {
 }
 
 /// The account's epoch, which a bump raises for every access token it holds.
-async fn epoch(h: &Harness, user_id: &str) -> u64 {
+pub(super) async fn epoch(h: &Harness, user_id: &str) -> u64 {
     let subject = h.engine.session_subject(KIND, Some("t1"), user_id);
     h.engine
         .session_store()
@@ -269,6 +269,20 @@ async fn a_retry_after_an_unread_record_ends_the_whole_sign_in() {
 }
 
 #[tokio::test]
+async fn revoking_a_session_whose_record_cannot_be_decoded_bumps_the_epoch_instead() {
+    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
+    let hash = refresh_hash(&auth.refresh_token);
+    h.stores.fail_next_session_decodes(1);
+    let revoked = h
+        .engine
+        .revoke_user_session("t1", &auth.user.id, &hash)
+        .await;
+    assert!(revoked.is_ok(), "{revoked:?}");
+    assert_eq!(h.stores.ended_session_count(), 0);
+    assert_eq!(epoch(&h, &auth.user.id).await, 1);
+}
+
+#[tokio::test]
 async fn an_access_token_of_an_ended_session_is_refused() {
     let Some((h, auth, sid)) = with_session().await else { unreachable!() };
     assert!(end(&h, &sid).await);
@@ -329,7 +343,7 @@ async fn a_ticket_is_not_redeemed_while_the_entry_cannot_be_read() {
 
 /// A sign-in holding two live sessions: one refresh token presented twice, the second time inside
 /// its grace window. Returns the two refresh tokens.
-async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)> {
+pub(super) async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)> {
     let tokens = h.engine.tokens();
     let rotated = tokens
         .reissue_tokens(&auth.refresh_token, "10.0.0.1", "agent/1.0")
@@ -342,7 +356,7 @@ async fn two_sessions(h: &Harness, auth: &AuthResult) -> Option<(String, String)
     Some((rotated.refresh_token, recovered.refresh_token))
 }
 
-async fn refuses_refresh(h: &Harness, raw: &str) -> bool {
+pub(super) async fn refuses_refresh(h: &Harness, raw: &str) -> bool {
     let refreshed = h.engine.refresh(raw, "1.2.3.4", "agent").await;
     matches!(refreshed, Err(AuthError::RefreshTokenInvalid))
 }
@@ -443,12 +457,12 @@ async fn an_eviction_whose_victim_cannot_be_read_keeps_it_and_the_next_sign_in_e
 }
 
 #[tokio::test]
-async fn a_logout_that_could_not_remove_the_family_fails_and_writes_no_entry() {
+async fn a_logout_that_could_not_remove_the_family_fails_and_still_writes_the_entry() {
     let Some((h, auth, sid)) = with_session().await else { unreachable!() };
     h.stores.fail_next_family_removals(1);
     let first = h.engine.logout("", &auth.refresh_token).await;
     assert!(first.is_err());
-    assert_eq!(entry(&h, &sid), None);
+    assert_eq!(entry(&h, &sid), Some(ENTRY_TTL));
 
     assert!(h.engine.logout("", &auth.refresh_token).await.is_ok());
     assert_eq!(entry(&h, &sid), Some(ENTRY_TTL));
@@ -464,80 +478,4 @@ async fn revoking_a_session_whose_family_cannot_be_removed_fails_and_writes_no_e
         .await;
     assert!(revoked.is_err(), "{revoked:?}");
     assert_eq!(entry(&h, &sid), None);
-}
-
-#[tokio::test]
-async fn a_revoke_that_removed_the_session_but_not_its_family_advances_the_epoch() {
-    let Some((h, auth, sid)) = with_session().await else { unreachable!() };
-    let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_family_removals(1);
-    let revoked = h
-        .engine
-        .sessions()
-        .revoke_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(revoked.is_err(), "{revoked:?}");
-    assert_eq!(entry(&h, &sid), None);
-    assert_eq!(epoch(&h, &auth.user.id).await, 1);
-
-    let retried = h
-        .engine
-        .sessions()
-        .revoke_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(
-        matches!(retried, Err(AuthError::SessionNotFound)),
-        "{retried:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_revoke_whose_entry_cannot_be_written_advances_the_epoch() {
-    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
-    let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_session_access_writes(1);
-    let revoked = h
-        .engine
-        .revoke_user_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(
-        matches!(revoked, Err(AuthError::Internal(_))),
-        "{revoked:?}"
-    );
-    assert_eq!(epoch(&h, &auth.user.id).await, 1);
-}
-
-#[tokio::test]
-async fn a_revoke_whose_epoch_fallback_fails_returns_the_original_failure() {
-    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
-    let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_session_access_writes(1);
-    h.stores.fail_next_epoch_bumps(1);
-    let revoked = h
-        .engine
-        .revoke_user_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(
-        matches!(
-            &revoked,
-            Err(AuthError::Internal(cause))
-                if cause.to_string() == "forced session access write failure"
-        ),
-        "{revoked:?}"
-    );
-    assert_eq!(epoch(&h, &auth.user.id).await, 0);
-}
-
-#[tokio::test]
-async fn a_revoke_that_could_not_remove_the_session_leaves_the_epoch() {
-    let Some((h, auth, _sid)) = with_session().await else { unreachable!() };
-    let hash = refresh_hash(&auth.refresh_token);
-    h.stores.fail_next_cleanup_writes(1);
-    let revoked = h
-        .engine
-        .sessions()
-        .revoke_session("t1", &auth.user.id, &hash)
-        .await;
-    assert!(revoked.is_err(), "{revoked:?}");
-    assert_eq!(epoch(&h, &auth.user.id).await, 0);
 }

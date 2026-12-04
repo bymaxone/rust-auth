@@ -207,3 +207,36 @@ async fn fail_logout_pending_ops_skips_then_fails_exactly_count() {
 
     assert_eq!(failed, [false, false, true, true, false, false]);
 }
+
+#[tokio::test]
+async fn deleting_a_refresh_session_by_hash_removes_it_and_a_refused_delete_keeps_it() {
+    let stores = InMemoryStores::new();
+    let kind = SessionKind::Dashboard;
+    let created = stores
+        .create_session(kind, &subject("u1"), "hash-1", &record("u1"), 60)
+        .await;
+    assert!(created.is_ok());
+
+    // An armed write failure refuses the delete and leaves the session in place.
+    stores.fail_next_cleanup_writes(1);
+    assert!(stores.delete_refresh_session(kind, "hash-1").await.is_err());
+    assert!(matches!(
+        stores.find_session(kind, "hash-1").await,
+        Ok(Some(_))
+    ));
+
+    // The delete itself removes exactly the session it names.
+    let other = stores
+        .create_session(kind, &subject("u2"), "hash-2", &record("u2"), 60)
+        .await;
+    assert!(other.is_ok());
+    assert!(stores.delete_refresh_session(kind, "hash-1").await.is_ok());
+    assert!(matches!(
+        stores.find_session(kind, "hash-1").await,
+        Ok(None)
+    ));
+    assert!(matches!(
+        stores.find_session(kind, "hash-2").await,
+        Ok(Some(_))
+    ));
+}

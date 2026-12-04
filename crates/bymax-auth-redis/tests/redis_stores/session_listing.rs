@@ -105,3 +105,30 @@ async fn a_failed_detail_read_fails_the_listing_and_prunes_nothing() {
         "a failed read must prune nothing"
     );
 }
+
+#[tokio::test]
+async fn a_session_deleted_by_its_token_hash_is_not_listed_on_either_plane() {
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    for kind in [SessionKind::Dashboard, SessionKind::Platform] {
+        let subj = subject("lu");
+        let created = stores
+            .create_session(kind, &subj, "w1", &record("lu"), 3600)
+            .await;
+        assert!(created.is_ok(), "{kind:?}: {created:?}");
+        assert!(stores.delete_refresh_session(kind, "w1").await.is_ok());
+
+        let entries = stores.list_session_entries(kind, &subj).await;
+        assert!(
+            matches!(&entries, Ok(v) if v.is_empty()),
+            "{kind:?} entries after a delete by hash: {entries:?}"
+        );
+        let listed = stores.list_sessions(kind, &subj).await;
+        assert!(
+            matches!(&listed, Ok(v) if v.is_empty()),
+            "{kind:?} listing after a delete by hash: {listed:?}"
+        );
+    }
+}

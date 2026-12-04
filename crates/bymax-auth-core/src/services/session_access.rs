@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use bymax_auth_types::AuthError;
 
-use crate::traits::{LogoutOwner, SessionKind, SessionStore};
+use crate::traits::{SessionKind, SessionStore};
 
 /// How long the entry outlives the access lifetime, in seconds, for the clocks of the backends
 /// that share it.
@@ -79,33 +79,87 @@ pub(crate) async fn end_sign_in(
     end_session_access(store, kind, sid, access_ttl).await
 }
 
-/// [`end_sign_in`] for the sign-in a logout resolved. A logout with no owner, or whose owner names
-/// no family, writes nothing.
+/// End the session `session_hash` of `owner_subject_hash` together with the sign-in `session_id`
+/// names, in the one step [`SessionStore::revoke_owned_sign_in`] defines.
 ///
 /// # Errors
 ///
-/// As [`end_sign_in`].
+/// As [`SessionStore::revoke_owned_sign_in`].
+pub(crate) async fn end_owned_sign_in(
+    store: &dyn SessionStore,
+    kind: SessionKind,
+    owner_subject_hash: &str,
+    session_hash: &str,
+    session_id: &str,
+    access_ttl: Duration,
+) -> Result<(), AuthError> {
+    store
+        .revoke_owned_sign_in(
+            kind,
+            owner_subject_hash,
+            session_hash,
+            session_id,
+            entry_ttl_secs(access_ttl),
+        )
+        .await
+        .map(|_removed| ())
+}
+
+/// How a logout treats the refresh family of the sign-in it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removal {
+    /// Keep the family and write only the entry.
+    Withheld,
+    /// Remove the family, then write the entry, also when the removal was refused.
+    BeforeEntry,
+    /// Write the entry and remove the family in one step, entry first; when that is refused,
+    /// still try the entry alone.
+    WithEntry,
+}
+
+/// Refuse the access tokens of the sign-in a logout resolved and, as `removal` says, remove its
+/// refresh family. A logout that names no family writes nothing. `owner_subject_hash` is `None`
+/// when the account is unknown.
+///
+/// # Errors
+///
+/// Returns the first refused write.
 pub(crate) async fn end_logout_access(
     store: &dyn SessionStore,
     kind: SessionKind,
-    owner: Option<&LogoutOwner>,
-    owner_subject_hash: &str,
+    family_id: Option<&str>,
+    owner_subject_hash: Option<&str>,
     access_ttl: Duration,
+    removal: Removal,
 ) -> Result<(), AuthError> {
-    match owner.and_then(|owner| owner.family_id.as_deref()) {
-        Some(family) => {
-            let mut removed = Vec::new();
-            end_sign_in(
-                store,
-                kind,
-                family,
-                owner_subject_hash,
-                access_ttl,
-                &mut removed,
-            )
-            .await
+    let Some(sid) = family_id.and_then(crate::services::session_id) else {
+        return Ok(());
+    };
+    match removal {
+        Removal::Withheld => end_session_access(store, kind, sid, access_ttl).await,
+        Removal::BeforeEntry => {
+            let removed = store.revoke_family(kind, sid, owner_subject_hash).await;
+            let written = end_session_access(store, kind, sid, access_ttl).await;
+            removed.map(drop).and(written)
         }
-        None => Ok(()),
+        Removal::WithEntry => {
+            let ttl = entry_ttl_secs(access_ttl);
+            let both = store
+                .revoke_family_with_access(kind, sid, owner_subject_hash, ttl)
+                .await;
+            let Err(refused) = both else {
+                return Ok(());
+            };
+            if let Err(error) = end_session_access(store, kind, sid, access_ttl).await {
+                let cause = crate::services::failure_cause(&error);
+                tracing::warn!(
+                    event = "RUST_AUTH_LOGOUT_SESSION_ENTRY_NOT_WRITTEN",
+                    cause,
+                    "logout: the session entry could not be written"
+                );
+            }
+            Err(refused)
+        }
     }
 }
 

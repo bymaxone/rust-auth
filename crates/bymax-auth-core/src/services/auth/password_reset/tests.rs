@@ -29,6 +29,12 @@ fn otp_harness() -> Option<Harness> {
 }
 
 /// Read back the live password hash for a user, for before/after comparisons.
+/// The binding a proof minted now for `user_id` would carry.
+async fn fingerprint_of(h: &Harness, user_id: &str) -> String {
+    let Ok(Some(user)) = h.users.find_by_id(user_id, None).await else { unreachable!() };
+    password_fingerprint(&user)
+}
+
 async fn stored_hash(h: &Harness, id: &str) -> Option<String> {
     h.users
         .find_by_id(id, None)

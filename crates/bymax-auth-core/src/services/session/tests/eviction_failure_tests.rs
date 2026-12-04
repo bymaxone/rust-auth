@@ -58,6 +58,28 @@ async fn a_refused_eviction_is_logged_with_its_cause_and_never_fails_the_login()
     );
 }
 
+#[tokio::test]
+async fn a_victim_whose_record_cannot_be_decoded_is_still_evicted() {
+    let inner = Arc::new(InMemoryStores::new());
+    let users = Arc::new(InMemoryUserRepository::new());
+    let uid = seed_user(&users, "evictunread").await;
+    let (old, new, new_record) =
+        super::listing_failure_tests::two_sessions_over_a_cap_of_one(&inner, &uid).await;
+    let svc = service(
+        inner.clone(),
+        users,
+        Arc::new(CountingHooks::default()),
+        config(1, None),
+    );
+    inner.fail_next_session_decodes(1);
+
+    let outcome = svc.after_session_created(&new_record, &new, &ctx()).await;
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let evicted = inner.find_session(SessionKind::Dashboard, &old).await;
+    assert!(matches!(evicted, Ok(None)), "{evicted:?}");
+}
+
 /// Run one capped login over `store`, wait for its hooks, and return the hashes the eviction
 /// hook was given and the hashes still listed.
 async fn evict_once(

@@ -17,6 +17,10 @@ use crate::keys::{Prefix, to_hex};
 use crate::pool::RedisStores;
 use crate::script;
 
+/// The record field that binds a reset or address-change token to the password it was minted
+/// against.
+const PASSWORD_FINGERPRINT: &str = "passwordFingerprint";
+
 impl RedisStores {
     /// The fully-qualified key for an opaque token under `prefix`: `sha256(token)` hex, never
     /// the raw token.
@@ -182,6 +186,29 @@ impl RedisStores {
         }
     }
 
+    /// [`Self::consume_value`] for a record that binds its token to a password: one whose
+    /// `passwordFingerprint` is absent or not a string is answered as an unknown token, so no
+    /// writer can mint a token that is not bound. The `GETDEL` already removed it either way.
+    async fn consume_bound<T: serde::de::DeserializeOwned>(
+        &self,
+        prefix: Prefix,
+        token: &str,
+    ) -> Result<Option<T>, RedisStoreError> {
+        let Some(record) = self
+            .consume_value::<serde_json::Value>(prefix, token)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !record
+            .get(PASSWORD_FINGERPRINT)
+            .is_some_and(serde_json::Value::is_string)
+        {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_value(record)?))
+    }
+
     /// Delete the value at `prefix:{sha256(token)}` without reading it (the undeliverable-email
     /// cleanup for a reset link token).
     async fn delete_value(&self, prefix: Prefix, token: &str) -> Result<(), RedisStoreError> {
@@ -209,7 +236,7 @@ impl PasswordResetStore for RedisStores {
     }
 
     async fn consume_token(&self, token: &str) -> Result<Option<ResetContext>, AuthError> {
-        self.consume_value(Prefix::PwReset, token)
+        self.consume_bound(Prefix::PwReset, token)
             .await
             .map_err(AuthError::from)
     }
@@ -246,13 +273,13 @@ impl PasswordResetStore for RedisStores {
         &self,
         token: &str,
     ) -> Result<Option<EmailChangeContext>, AuthError> {
-        self.consume_value(Prefix::Ec, token)
+        self.consume_bound(Prefix::Ec, token)
             .await
             .map_err(AuthError::from)
     }
 
     async fn consume_verified(&self, token: &str) -> Result<Option<ResetContext>, AuthError> {
-        self.consume_value(Prefix::PwVtok, token)
+        self.consume_bound(Prefix::PwVtok, token)
             .await
             .map_err(AuthError::from)
     }

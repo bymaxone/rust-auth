@@ -820,6 +820,20 @@ impl bymax_auth_core::traits::SessionStore for FailingStores {
     ) -> Result<(), bymax_auth_types::AuthError> {
         Err(fail())
     }
+    async fn find_consumed_family(
+        &self,
+        kind: bymax_auth_core::traits::SessionKind,
+        token_hash: &str,
+    ) -> Result<Option<String>, bymax_auth_types::AuthError> {
+        self.inner.find_consumed_family(kind, token_hash).await
+    }
+    async fn delete_refresh_session(
+        &self,
+        kind: bymax_auth_core::traits::SessionKind,
+        token_hash: &str,
+    ) -> Result<(), bymax_auth_types::AuthError> {
+        self.inner.delete_refresh_session(kind, token_hash).await
+    }
     async fn find_family_owner(
         &self,
         kind: bymax_auth_core::traits::SessionKind,

@@ -75,7 +75,8 @@ fn the_cost_ceiling_admits_its_own_boundary_and_nothing_past_it() {
     let key = "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
     let admissible = |params: &str| {
         let record = format!("$scrypt${params}${salt}${key}");
-        password_hash::PasswordHash::new(&record).is_ok_and(|h| super::phc::cost_is_admissible(&h))
+        password_hash::phc::PasswordHash::new(&record)
+            .is_ok_and(|h| super::phc::cost_is_admissible(&h))
     };
 
     assert!(admissible("ln=22,r=1,p=1"), "exactly 512 MiB must be read");
@@ -108,7 +109,8 @@ fn the_cost_ceiling_covers_argon2id_too() {
     let key = "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
     let admissible = |params: &str| {
         let record = format!("$argon2id$v=19${params}${salt}${key}");
-        password_hash::PasswordHash::new(&record).is_ok_and(|h| super::phc::cost_is_admissible(&h))
+        password_hash::phc::PasswordHash::new(&record)
+            .is_ok_and(|h| super::phc::cost_is_admissible(&h))
     };
 
     assert!(
@@ -138,7 +140,7 @@ fn the_cost_ceiling_has_no_opinion_on_an_algorithm_it_cannot_verify() {
         "$pbkdf2$i=1000${}${}",
         "c2FsdHNhbHRzYWx0c2FsdA", "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
     );
-    let parsed = password_hash::PasswordHash::new(&record);
+    let parsed = password_hash::phc::PasswordHash::new(&record);
 
     assert!(
         parsed.is_ok(),
@@ -162,6 +164,17 @@ fn needs_rehash_is_true_for_unparseable_phc() {
         "$scrypt$totally-broken",
         &PasswordParams::default()
     ));
+}
+
+#[cfg(feature = "scrypt")]
+#[test]
+fn a_scrypt_record_that_parses_but_carries_no_cost_is_stale() {
+    // The record is well-formed PHC (identifier, salt, hash) with no parameter section, so it
+    // reaches the stale check instead of being refused as unparseable. Reading it as a hash at
+    // the configured cost would let a stored string choose its own work factor.
+    let record = "$scrypt$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+    assert!(password_hash::phc::PasswordHash::new(record).is_ok());
+    assert!(needs_rehash(record, &PasswordParams::default()));
 }
 
 #[cfg(feature = "scrypt")]
@@ -476,6 +489,30 @@ mod cross {
         let argon_phc = hash(b"pw", &argon2_params()).unwrap_or_default();
         assert!(matches!(verify(b"pw", &scrypt_phc), Ok(true)));
         assert!(matches!(verify(b"pw", &argon_phc), Ok(true)));
+    }
+
+    #[test]
+    fn each_verifier_refuses_a_hash_tagged_with_the_other_algorithm() {
+        // `verify_phc` accepts when any compiled verifier accepts, so each verifier must refuse
+        // a hash tagged with the other algorithm even though the password is right.
+        use password_hash::{PasswordVerifier, phc::PasswordHash};
+
+        /// `Some(accepted)` when `phc` parses, `None` when it does not.
+        fn accepted(verifier: &dyn PasswordVerifier<PasswordHash>, phc: &str) -> Option<bool> {
+            let parsed = PasswordHash::new(phc).ok()?;
+            Some(verifier.verify_password(b"pw", &parsed).is_ok())
+        }
+
+        let scrypt_phc = hash(b"pw", &PasswordParams::default()).unwrap_or_default();
+        let argon_phc = hash(b"pw", &argon2_params()).unwrap_or_default();
+        let scrypt = ::scrypt::Scrypt::new();
+        let argon = ::argon2::Argon2::default();
+
+        assert_eq!(accepted(&argon, &scrypt_phc), Some(false));
+        assert_eq!(accepted(&scrypt, &argon_phc), Some(false));
+        // Each hash verifies under its own verifier, so the refusals above are the tag.
+        assert_eq!(accepted(&scrypt, &scrypt_phc), Some(true));
+        assert_eq!(accepted(&argon, &argon_phc), Some(true));
     }
 
     #[test]
