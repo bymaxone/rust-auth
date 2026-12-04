@@ -117,8 +117,8 @@ pub static RELEASE_INDEX: LazyLock<LuaScript> =
 pub static MEMBERSHIP_CACHE_FILL: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/membership_cache_fill.lua")));
 
-/// `membership_cache_bump` — `INCR` then `EXPIRE` to the retention of one workspace or membership
-/// version counter (section 12.5.6).
+/// `membership_cache_bump` — `EXPIRE`, `INCR`, `EXPIRE` to the retention of one workspace or
+/// membership version counter (sections 12.5.6 and 12.5.12).
 pub static MEMBERSHIP_CACHE_BUMP: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/membership_cache_bump.lua")));
 
