@@ -163,3 +163,40 @@ async fn a_failure_is_counted_on_a_server_over_its_memory_limit() {
         assert!((1..=60).contains(&ttl), "{key} ttl {ttl}");
     }
 }
+
+#[tokio::test]
+async fn a_grace_retry_lands_a_live_session_on_a_server_over_its_memory_limit() {
+    use bymax_auth_core::traits::SessionStore;
+
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    let kind = SessionKind::Dashboard;
+    let user = subject("gu");
+    let created = stores
+        .create_session(kind, &user, "g1", &record("gu"), 3600)
+        .await;
+    assert!(created.is_ok(), "{created:?}");
+    let rotated = stores.rotate(kind, &rotation("g1", "g2", "gu")).await;
+    assert!(
+        matches!(rotated, Ok(RotateOutcome::Rotated(_))),
+        "{rotated:?}"
+    );
+    exhaust(&redis).await;
+
+    // The retry of a rotation whose answer never arrived: the first call consumes the pointer.
+    let retried = stores.rotate(kind, &rotation("g1", "g3", "gu")).await;
+    assert!(
+        matches!(retried, Ok(RotateOutcome::Grace(_))),
+        "{retried:?}"
+    );
+    let written = stores
+        .create_recovered_session(kind, &user, "g3", &record("gu"), 3600)
+        .await;
+    assert!(matches!(written, Ok(true)), "{written:?}");
+    assert!((1..=3600).contains(&redis.ttl("auth:rt:g3").await));
+    assert!((1..=3600).contains(&redis.ttl("auth:sd:g3").await));
+    let members = redis.smembers(&format!("auth:sess:{user}")).await;
+    assert!(members.iter().any(|m| m == "rt:g3"), "index: {members:?}");
+}

@@ -20,6 +20,12 @@
 -- The family index is re-checked here for the same reason — the engine's own `EXISTS` ran before
 -- the write, so a `revoke_family` in between would have been undone by the `SADD` that follows.
 --
+-- The first write is the `EXPIRE` of the account index, which the gate has just shown to exist.
+-- A server over its memory limit under `noeviction` refuses a script at its first write that
+-- may take memory, and a refused recovery reads on the client's next retry as the reuse of a
+-- consumed token, which revokes the whole family. An `EXPIRE` is not refused, and once it has
+-- run the writes after it are not either.
+--
 -- KEYS[1] rt:{new_hash}        the recovered session record
 -- KEYS[2] sess:{subject_hash}  the per-account index, and the witness
 -- KEYS[3] sd:{new_hash}        the display-metadata record
@@ -38,9 +44,9 @@ end
 if ARGV[4] ~= '' and redis.call('EXISTS', KEYS[4]) == 0 then
   return 0
 end
+redis.call('EXPIRE', KEYS[2], ARGV[3])
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
 redis.call('SADD', KEYS[2], ARGV[5])
-redis.call('EXPIRE', KEYS[2], ARGV[3])
 redis.call('SET', KEYS[3], ARGV[2], 'EX', ARGV[3])
 if ARGV[4] ~= '' then
   redis.call('SADD', KEYS[4], ARGV[6])

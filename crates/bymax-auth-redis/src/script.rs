@@ -39,6 +39,8 @@ pub static REFRESH_ROTATE: LazyLock<LuaScript> =
 
 /// `recover_grace` — write a grace-recovered session atomically with the check that a
 /// revoke-all has not already swept the account.
+/// Its first write is an `EXPIRE` of the account index, which Redis does not refuse over its
+/// memory limit (section 12.5.12).
 pub static RECOVER_GRACE: LazyLock<LuaScript> =
     LazyLock::new(|| LuaScript::new(include_str!("lua/recover_grace.lua")));
 
