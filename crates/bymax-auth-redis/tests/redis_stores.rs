@@ -25,6 +25,8 @@ mod logout_pending;
 mod logout_sign_in;
 #[path = "redis_stores/otp_attempts.rs"]
 mod otp_attempts;
+#[path = "redis_stores/out_of_memory.rs"]
+mod out_of_memory;
 #[path = "redis_stores/owned_sign_in.rs"]
 mod owned_sign_in;
 #[path = "redis_stores/session_access.rs"]

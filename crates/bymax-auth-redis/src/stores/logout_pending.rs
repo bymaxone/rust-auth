@@ -20,9 +20,10 @@ fn marker_prefix(kind: SessionKind) -> Prefix {
 }
 
 impl RedisStores {
-    /// Record whom a failed logout was ending: `SET lp:{hash} {json} EX ttl` (`plp:` on the platform
-    /// plane). The stored form is `{"userId":..,"tenantId":..}` with `tenantId` omitted when the
-    /// session record carried none, byte-identical to what nest-auth writes.
+    /// Record whom a failed logout was ending: `lp:{hash}` = `{json}` for `ttl` seconds (`plp:` on
+    /// the platform plane), written as a revocation so a server at its memory limit takes it too.
+    /// The stored form is `{"userId":..,"tenantId":..}` with `tenantId` omitted when the session
+    /// record carried none, byte-identical to what nest-auth writes.
     pub(super) async fn put_marker(
         &self,
         kind: SessionKind,
@@ -32,15 +33,7 @@ impl RedisStores {
     ) -> Result<(), RedisStoreError> {
         let key = self.keys().key(marker_prefix(kind), session_hash);
         let value = serde_json::to_string(owner)?;
-        let mut conn = self.connection().await?;
-        redis::cmd("SET")
-            .arg(&key)
-            .arg(value)
-            .arg("EX")
-            .arg(ttl_secs.max(1))
-            .query_async::<()>(&mut conn)
-            .await?;
-        Ok(())
+        self.set_revocation(&key, &value, ttl_secs).await
     }
 
     /// Read the owner a failed logout recorded: one `GET`, leaving the marker in place. A value
