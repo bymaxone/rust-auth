@@ -22,8 +22,11 @@
 -- family removes nothing and returns none.
 --
 -- With KEYS[2] the entry is written before anything is removed, family members or not, so a
--- refused entry removes nothing.
+-- refused entry removes nothing. The opening EXPIRE is a write Redis does not refuse for memory,
+-- so the SET after it is not refused under `noeviction` and the removals still run; on an absent
+-- key it does nothing.
 if KEYS[2] then
+    redis.call('EXPIRE', KEYS[2], ARGV[5])
     redis.call('SET', KEYS[2], '1', 'EX', ARGV[5])
 end
 local members = redis.call('SMEMBERS', KEYS[1])

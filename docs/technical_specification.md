@@ -5412,13 +5412,15 @@ An invitation is three structures and a counter (§12.4), shared with nest-auth 
 - **The inviter counter** is the `brute_force_incr` script on a `winvrl:` key: `INCR`, and `EXPIRE` to 3600 s on the first increment only.
 - **Rust mapping:** `PublishOutcome::{ Published, Lost, Full }`; `remove` returns whether the index named the record; `read_record` answers `None` for a value that is not a record (`InvitationRecord::parse`). The scenarios run through one runner (`testing::workspace_invitation_scenarios`) against both `InMemoryWorkspaceInvitations` and a real Redis, and the contract's key vectors are replayed against the keys the Redis store writes.
 
-#### 12.5.12 `set_revocation` and `bump_epoch` — revoking writes on a server at its memory limit
+#### 12.5.12 Revoking writes on a server at its memory limit
 
-Redis refuses a script at its first write that may take memory when it is over `maxmemory` under `noeviction`, and only there: once a write has run, the rest of the script runs. A plain `SET` is refused the same way, and a refused revocation leaves a token in use that the caller meant to end. So every write that revokes opens with an `EXPIRE` on its own key: a write Redis does not refuse for memory. Both scripts are held with nest-auth's `SET_REVOCATION_LUA` and `BUMP_EPOCH_LUA`.
+Redis refuses a script at its first write that may take memory when it is over `maxmemory` under `noeviction`, and only there: once a write has run, the rest of the script runs. A plain `SET` is refused the same way, and a refused revocation leaves a token in use that the caller meant to end. So every write that revokes opens with an `EXPIRE` on its own key: a write Redis does not refuse for memory. `set_revocation` and `bump_epoch` are held with nest-auth's `SET_REVOCATION_LUA` and `BUMP_EPOCH_LUA`, and the entry write of `revoke_family` with `REVOKE_FAMILY_LUA`.
 
 - **`set_revocation`** — **KEYS** `[1]` the entry; **ARGV** `[1]` its value, `[2]` its lifetime (s, at least 1). **Contract:** `EXPIRE KEYS[1] ARGV[2]`, then `SET KEYS[1] ARGV[1] EX ARGV[2]`. The lifetime is floored at one second, because `EXPIRE key 0` deletes the key.
 - **`bump_epoch`** — **KEYS** `[1]` `ep:`/`pep:{hmac(userSubject)}`; **ARGV** `[1]` the retention. **Contract:** `EXPIRE KEYS[1] ARGV[1]`, `INCR KEYS[1]`, `EXPIRE KEYS[1] ARGV[1]`; return the new value. The closing `EXPIRE` gives a lifetime to an epoch the `INCR` has just created.
-- **Rust mapping:** `RedisStores::set_revocation` and `bump_epoch_inner`. A real-Redis test puts the server over a one-byte limit, proves a plain write is refused, and requires each of these writes to land.
+- **`revoke_family` entry** — with `KEYS[2]` (the sign-in's access-revocation entry) and `ARGV[5]` its lifetime (s, at least 1). **Contract:** `EXPIRE KEYS[2] ARGV[5]`, then `SET KEYS[2] '1' EX ARGV[5]`, before any family member is removed.
+- **`membership_cache_bump`** — **KEYS** `[1]` the `wsv:`/`wmv:` counter; **ARGV** `[1]` the retention. **Contract:** `EXPIRE KEYS[1] ARGV[1]`, `INCR KEYS[1]`, `EXPIRE KEYS[1] ARGV[1]`; return the new value, so a removed member's cached access ends with the bump instead of at its TTL.
+- **Rust mapping:** `RedisStores::set_revocation`, `revoke_family_inner`, `bump_epoch_inner` and `bump_version`. A real-Redis test puts the server over a one-byte limit, proves a plain write is refused, and requires each of these writes to land.
 
 ### 12.6 Performance and operational notes
 

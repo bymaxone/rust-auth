@@ -453,7 +453,7 @@ impl RedisStores {
         if let Some(ttl_secs) = entry_ttl_secs {
             revoke
                 .key(keys.key(session_revocation_prefix(kind), family_id))
-                .arg(ttl_secs);
+                .arg(ttl_secs.max(1));
         }
         let removed = revoke.invoke_async::<Vec<String>>(&mut conn).await?;
         for hash in removed {

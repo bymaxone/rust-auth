@@ -62,3 +62,59 @@ async fn every_revoking_write_lands_on_a_server_over_its_memory_limit() {
     assert!(redis.ttl("auth:ep:fresh").await > 0);
     assert!(redis.ttl("auth:pep:bumped").await > 0);
 }
+
+#[tokio::test]
+async fn a_family_revocation_removes_the_sessions_on_a_server_over_its_memory_limit() {
+    use bymax_auth_core::traits::SessionStore;
+
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    let hash = token_hash("family-member");
+    let mut detail = record("owner");
+    detail.family_id = SID.to_owned();
+    let seeded = [
+        (SessionKind::Dashboard, "auth:rt:", "auth:rvs:"),
+        (SessionKind::Platform, "auth:prt:", "auth:prvs:"),
+    ];
+    for (kind, _, _) in seeded {
+        let created = stores
+            .create_session(kind, "s-owner", &hash, &detail, 3600)
+            .await;
+        assert!(created.is_ok(), "{kind:?}: {created:?}");
+    }
+    exhaust(&redis).await;
+
+    for (kind, session_prefix, entry_prefix) in seeded {
+        let removed = stores
+            .revoke_family_with_access(kind, SID, Some("s-owner"), 960)
+            .await;
+        assert!(removed.is_ok(), "{kind:?} family: {removed:?}");
+        assert_eq!(redis.get(&format!("{session_prefix}{hash}")).await, None);
+        let ttl = redis.ttl(&format!("{entry_prefix}{SID}")).await;
+        assert!((1..=960).contains(&ttl), "{kind:?} entry ttl {ttl}");
+    }
+}
+
+#[tokio::test]
+async fn a_membership_version_bump_lands_on_a_server_over_its_memory_limit() {
+    use bymax_auth_core::traits::MembershipCacheStore;
+
+    let Some(redis) = common::try_start().await else {
+        return;
+    };
+    let Some(stores) = redis.stores() else { unreachable!() };
+    exhaust(&redis).await;
+
+    let workspace = stores.bump_workspace("w1").await;
+    let membership = stores.bump_membership("m1").await;
+    assert_eq!(workspace.ok(), Some(1));
+    assert_eq!(membership.ok(), Some(1));
+    assert_eq!(stores.bump_workspace("w1").await.ok(), Some(2));
+    let versions: Vec<String> = redis.all_keys().await;
+    assert!(
+        versions.iter().any(|key| key.contains("wsv")),
+        "{versions:?}"
+    );
+}
