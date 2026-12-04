@@ -62,7 +62,10 @@ impl SessionService {
     /// The family the session's record names. A session with no record, or whose record cannot be
     /// decoded, names none; a store that fails to answer is an error, since the session may well
     /// belong to a sign-in that has to end with it.
-    async fn family_to_end(&self, session_hash: &str) -> Result<Option<String>, AuthError> {
+    pub(super) async fn family_to_end(
+        &self,
+        session_hash: &str,
+    ) -> Result<Option<String>, AuthError> {
         match self
             .store
             .find_session(SessionKind::Dashboard, session_hash)
