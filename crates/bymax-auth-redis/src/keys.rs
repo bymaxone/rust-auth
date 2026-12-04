@@ -43,9 +43,9 @@ pub enum Prefix {
     Pep,
     /// Dashboard rotation grace pointer (`rp`).
     Rp,
-    /// Dashboard logout-pending owner marker (`lp`), keyed by `sha256(refreshToken)`. Written only
-    /// by a logout attempt that failed a revocation write, so the retry that completes the logout
-    /// can still name its owner after the failed attempt deleted the refresh session.
+    /// Dashboard logout-pending owner marker (`lp`), keyed by `sha256(refreshToken)`. Written by
+    /// a logout before it removes anything and claimed when it completes, so a retry can still name
+    /// the owner after a failed attempt deleted the refresh session.
     Lp,
     /// Dashboard consumed-token family marker for reuse detection (`cf`).
     Cf,

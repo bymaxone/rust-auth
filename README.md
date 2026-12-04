@@ -793,7 +793,7 @@ When integrating `bymax-auth` in production, verify each of the following:
 - `cookies.resolve_domains` validates against an allow-list — the `Host` header is never used to derive a parent domain
 - `oauth.redirect_allowlist` is set so no redirect/callback URL is request-derived (no open redirect)
 - The MFA `encryption_key` is 32 bytes from a secret manager; the JWT `secret` is 32 random bytes, high-entropy
-- HS256 pinning, constant-time comparisons (`subtle`), and CSPRNG (`OsRng`) are never bypassed
+- HS256 pinning, constant-time comparisons (`subtle`), and CSPRNG (`getrandom`) are never bypassed
 - HttpOnly + `Secure` (outside development); refresh cookie path-scoped with `SameSite=Strict`
 
 ### Log events
@@ -856,7 +856,9 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_LOGOUT_PENDING_STALE_NOT_REMOVED` | warn | A stale pending owner could not be removed |
 | `RUST_AUTH_LOGOUT_REVOCATION_WRITE_FAILED` | warn | A logout revocation write failed (the step is named in the message) |
 | `RUST_AUTH_LOGOUT_SESSION_CLOSED` | info | A session was closed by a logout |
+| `RUST_AUTH_LOGOUT_SESSION_ENTRY_NOT_WRITTEN` | warn | A logout could not write the session entry on its own |
 | `RUST_AUTH_LOGOUT_SESSION_LOOKUP_FAILED` | warn | A logout could not look up the session |
+| `RUST_AUTH_LOGOUT_SIGN_IN_NOT_READ` | warn | A logout could not read the sign-in of an exchanged token |
 | `RUST_AUTH_MEMBERSHIP_CACHE_UNAVAILABLE` | warn | The workspace membership cache could not answer and the call proceeded |
 | `RUST_AUTH_MFA_ACCOUNT_LOCKED` | warn | An MFA call was refused: the account is locked |
 | `RUST_AUTH_MFA_CHALLENGE_PASSED` | info | An MFA challenge was passed |
@@ -906,9 +908,8 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | `RUST_AUTH_REFRESH_SESSION_WITHOUT_TENANT` | warn | A refresh was refused: the dashboard session record names no tenant |
 | `RUST_AUTH_REGISTERED` | info | A user registered |
 | `RUST_AUTH_SESSIONS_OTHER_DEVICES_REVOKED` | info | Every other device was signed out and the token epoch advanced |
-| `RUST_AUTH_SESSION_ACCESS_NOT_ENDED` | error | A revoked session's sign-in could not be ended and the token-epoch fallback failed too; its access tokens live until they expire |
 | `RUST_AUTH_SESSION_CAP_NOT_ENFORCED` | warn | The session cap could not be enforced |
-| `RUST_AUTH_SESSION_EVICTION_FAILED` | warn | Evicting an over-cap session failed |
+| `RUST_AUTH_SESSION_EVICTION_FAILED` | error | Evicting an over-cap session failed |
 | `RUST_AUTH_SESSION_FAMILY_UNREAD` | warn | The family of a session being ended could not be read; the session is left in place |
 | `RUST_AUTH_SESSION_PRUNE_FAILED` | warn | Removing dead entries from the session index failed; the next listing retries |
 | `RUST_AUTH_SIDE_EFFECT_FAILED` | warn | A detached side effect returned an error, which is ignored |
@@ -936,7 +937,7 @@ A test (`crates/bymax-auth-core/tests/log_events.rs`) reads every crate's source
 | MFA Encryption    | `aes-gcm` AES-256-GCM with a fresh 12-byte CSPRNG IV per call         |
 | TOTP              | `hmac` + `sha1` per RFC 4226/6238, ±1 step window, anti-replay marked |
 | Recovery Codes    | Keyed **HMAC-SHA-256** digests (never plaintext, never reversible)    |
-| Token Generation  | `getrandom`/`OsRng` CSPRNG — 256 bits of entropy                     |
+| Token Generation  | `getrandom` CSPRNG                                           |
 | Secret Comparison | `subtle` constant-time — never `==` on secret bytes                  |
 | JWT               | Hand-rolled HS256 (`hmac` + `sha2`), `jti` blacklist via Redis        |
 | Cookies           | HttpOnly, Secure-by-default, `SameSite=Lax` (refresh cookie `Strict`), path-scoped refresh |

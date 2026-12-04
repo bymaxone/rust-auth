@@ -3,11 +3,13 @@
 -- descendant of the login is deleted, forcing each holder to re-authenticate.
 --
 -- KEYS[1] = fam:{family}     the family index SET of live session hashes (already namespaced)
+-- KEYS[2] = rvs:{family}     optional: the sign-in's access-revocation entry (`prvs:` platform)
 -- ARGV[1] = namespace        e.g. "auth"
 -- ARGV[2] = refresh prefix   "rt" (dashboard) or "prt" (platform)
 -- ARGV[3] = detail prefix    "sd" (dashboard) or "psd" (platform)
 -- ARGV[4] = the owner's session-index key (already namespaced), or '' when no member record was
 --           readable and there is therefore no index left to prune
+-- ARGV[5] = with KEYS[2], the entry's TTL in seconds
 --
 -- The owner is resolved by the caller rather than decoded here, for two reasons. Every member of
 -- one family belongs to the same login, so reading one record in the host language keeps this
@@ -18,6 +20,12 @@
 --
 -- Returns the hashes of the family members that were removed. Idempotent: an unknown or empty
 -- family removes nothing and returns none.
+--
+-- With KEYS[2] the entry is written before anything is removed, family members or not, so a
+-- refused entry removes nothing.
+if KEYS[2] then
+    redis.call('SET', KEYS[2], '1', 'EX', ARGV[5])
+end
 local members = redis.call('SMEMBERS', KEYS[1])
 if #members == 0 then
     redis.call('DEL', KEYS[1])

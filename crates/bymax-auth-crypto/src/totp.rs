@@ -6,7 +6,7 @@
 //! primitive's. SHA-1 appears here *only* inside the RFC-mandated TOTP HMAC and must
 //! never be used for general hashing.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use subtle::{Choice, ConstantTimeEq};
 

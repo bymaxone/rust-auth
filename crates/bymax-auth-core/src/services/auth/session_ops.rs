@@ -10,10 +10,8 @@ use crate::context::to_safe_user;
 use crate::engine::AuthEngine;
 use crate::services::auth::detached::{run_after_login, run_after_logout, run_update_last_login};
 use crate::services::auth::{map_repository_error, spawn_guarded};
-use crate::services::logout_pending::{
-    ResolvedOwner, marker_ttl_secs, remember_failed_attempt, resolve_owner, settle_completed,
-};
-use crate::services::session_access::end_logout_access;
+use crate::services::logout_pending::{ResolvedOwner, marker_ttl_secs, settle_completed};
+use crate::services::logout_sign_in::SignIn;
 use crate::services::{is_refresh_token_shape, note_logout_failure, now_unix};
 use crate::traits::{HookContext, HookPlane, LogoutOwner, SessionKind};
 
@@ -51,19 +49,19 @@ impl AuthEngine {
     /// decides which token gets blacklisted, so an unverified one would let a caller revoke a
     /// token they do not own by naming its id.
     ///
+    /// The logout ends the whole sign-in the token belongs to: every session of its family, and
+    /// their access tokens. That holds for a token that was already exchanged, for as long as the
+    /// store keeps the marker of the exchange and the session had a family.
+    ///
     /// # Errors
     ///
-    /// The logout ends the whole sign-in the session belongs to: every session of its family, and
-    /// their access tokens.
-    ///
-    /// Attempts every revocation write — the access-token blacklist, the refresh-session delete,
-    /// the sign-in's family and access entry, and the grace-pointer delete — whatever an earlier one did, then answers the first
-    /// failure as [`AuthError::Internal`]. A `204` for a logout that left the access token or the
-    /// refresh session alive would tell a user who signed out of a lost device that it worked, so
-    /// it is never answered unless every write succeeded. A session already rotated or evicted
-    /// ([`AuthError::SessionNotFound`]) is not a failure, and the logout is idempotent: a retry
-    /// finishes whatever the first attempt left. The `after_logout` hook fires only for a logout
-    /// that succeeded.
+    /// A session lookup or pending-owner marker that cannot be read is answered before any write.
+    /// When a read of an exchanged token's sign-in fails, the family is kept for a repeated logout
+    /// and the other writes still run. The first failure is answered,
+    /// a refused write before a failed read. A session read live is deleted only once the sign-in
+    /// has ended. A session already rotated or evicted ([`AuthError::SessionNotFound`]) is not a
+    /// failure, and the logout is idempotent. The `after_logout` hook fires only for a logout that
+    /// succeeded and knows whose it was.
     pub async fn logout(&self, access_token: &str, raw_refresh: &str) -> Result<(), AuthError> {
         // The stored session names its owner. Presenting the refresh token proves possession;
         // the record proves whose it is. An access token's claims cannot serve that purpose
@@ -73,37 +71,66 @@ impl AuthEngine {
         let live = self.logout_live_owner(session_hash.as_deref()).await?;
         let store = self.session_store().as_ref();
         let hash = session_hash.as_deref();
-        let resolved = resolve_owner(store, SessionKind::Dashboard, hash, live).await?;
+        let mut sign_in = SignIn::find(store, SessionKind::Dashboard, hash, live).await?;
+        let ttl = marker_ttl_secs(self.tokens().access_ttl());
+        let unrecorded = sign_in
+            .remember(store, SessionKind::Dashboard, hash, ttl)
+            .await;
         let mut failure = None;
 
         self.blacklist_logout_access_token(access_token, &mut failure)
             .await;
-        if let Some(session_hash) = &session_hash {
-            self.revoke_logout_session(session_hash, resolved.owner.as_ref(), &mut failure)
+        let ended = self
+            .end_logout_sign_in(&sign_in, unrecorded, &mut failure)
+            .await;
+        if let Some(session_hash) = hash {
+            // Skipped on a refused end: a live session left in place tells a retry whose
+            // sign-in to end.
+            if ended || !sign_in.resolved.is_from_session() {
+                let owner = sign_in.resolved.owner.as_ref();
+                self.revoke_logout_session(session_hash, owner, &mut failure)
+                    .await;
+            }
+            self.delete_logout_grace_pointer(session_hash, &mut failure)
                 .await;
         }
-        self.end_logout_sign_in(resolved.owner.as_ref(), &mut failure)
+        let marker = (unrecorded, ttl);
+        let concluded = sign_in
+            .conclude(store, SessionKind::Dashboard, hash, marker, failure)
             .await;
-        if let Some(error) = failure {
-            let ttl = marker_ttl_secs(self.tokens().access_ttl());
-            remember_failed_attempt(store, SessionKind::Dashboard, hash, &resolved, ttl).await;
-            return Err(error);
+        match concluded {
+            Some(error) => Err(error),
+            None => {
+                self.announce_completed_logout(hash, &sign_in.resolved)
+                    .await
+            }
         }
-        self.announce_completed_logout(hash, &resolved).await
     }
 
-    /// End the rest of the sign-in `owner` names: every refresh session of its family, then its
-    /// access tokens.
+    /// End the rest of the sign-in.
+    /// Answers whether every write was accepted.
     async fn end_logout_sign_in(
         &self,
-        owner: Option<&LogoutOwner>,
+        sign_in: &SignIn,
+        unrecorded: bool,
         failure: &mut Option<AuthError>,
-    ) {
-        let subject = self.logout_subject(owner);
+    ) -> bool {
+        let owner = sign_in.resolved.owner.as_ref();
+        let subject = owner.map(|owner| self.logout_subject(Some(owner)));
         let store = self.session_store().as_ref();
         let ttl = self.tokens().access_ttl();
-        let ended = end_logout_access(store, SessionKind::Dashboard, owner, &subject, ttl).await;
+        let ended = sign_in
+            .end_access(
+                store,
+                SessionKind::Dashboard,
+                subject.as_deref(),
+                ttl,
+                unrecorded,
+            )
+            .await;
+        let done = ended.is_ok();
         note_logout_failure(failure, "logout: session access revocation failed", ended);
+        done
     }
 
     /// The tenant-scoped subject whose session index a logout prunes.
@@ -167,8 +194,8 @@ impl AuthEngine {
     /// Settle a logout whose every write succeeded, and announce it to the host when it is the
     /// one that owns the announcement.
     ///
-    /// The hook names the user who was signed out, so it only fires when the session or a
-    /// failed earlier attempt told us who that was. The tenant comes from the same place: a
+    /// The hook names the user who was signed out, so it only fires when an owner is known.
+    /// The tenant comes from the same place: a
     /// repository id is unique only within a tenant, so a hook naming just the id cannot be acted
     /// on without reaching another tenant's account.
     async fn announce_completed_logout(
@@ -195,28 +222,44 @@ impl AuthEngine {
         Ok(())
     }
 
-    /// Delete BOTH the primary and the grace refresh keys for the presented token. The
-    /// ownership-checked revoke deletes the primary `rt:`/`sd:` keys and the `sess:` membership;
-    /// the grace-pointer delete then removes any `rp:` recovery pointer for this hash, so a token
-    /// logged out inside its grace window cannot still rotate into a fresh session. Both are
-    /// attempted whatever the other did; `SessionNotFound` (already rotated or evicted) is the
-    /// ordinary outcome of a retry and is not recorded.
+    /// Delete the refresh session of the presented token. With an owner, the ownership-checked
+    /// revoke removes the `rt:`/`sd:` keys and the `sess:` membership; `SessionNotFound` (already
+    /// ended, rotated or evicted) is not recorded. With none, the token is the proof and its key
+    /// is deleted by hash.
     async fn revoke_logout_session(
         &self,
         session_hash: &str,
         owner: Option<&LogoutOwner>,
         failure: &mut Option<AuthError>,
     ) {
-        let subject = self.logout_subject(owner);
-        let revoked = self
-            .session_store()
-            .revoke_session(SessionKind::Dashboard, &subject, session_hash)
-            .await;
+        let store = self.session_store();
+        let revoked = match owner {
+            Some(owner) => {
+                let subject = self.logout_subject(Some(owner));
+                store
+                    .revoke_session(SessionKind::Dashboard, &subject, session_hash)
+                    .await
+            }
+            None => {
+                store
+                    .delete_refresh_session(SessionKind::Dashboard, session_hash)
+                    .await
+            }
+        };
         let revoked = match revoked {
             Err(AuthError::SessionNotFound) => Ok(()),
             other => other,
         };
         note_logout_failure(failure, "logout: session cleanup failed", revoked);
+    }
+
+    /// Delete the rotation grace pointer of the presented token, if one exists, so a token logged
+    /// out inside its grace window cannot still rotate into a fresh session.
+    async fn delete_logout_grace_pointer(
+        &self,
+        session_hash: &str,
+        failure: &mut Option<AuthError>,
+    ) {
         let grace = self
             .session_store()
             .delete_grace_pointer(SessionKind::Dashboard, session_hash)
@@ -517,6 +560,8 @@ mod tests {
     mod logout_failure_tests;
     mod logout_hook_tests;
     mod logout_pending_tests;
+    mod logout_rotated_tests;
+    mod partial_revoke_tests;
     mod session_access_tests;
     use crate::services::auth::LoginInput;
     use crate::services::auth::test_support::{Harness, SeedUser, base_config, ctx, harness};
@@ -1074,15 +1119,14 @@ mod tests {
     async fn logout_reports_a_store_that_refuses_both_cleanups() {
         // A backend outage during logout must not read as a success: a `204` would tell a user
         // who signed out of a lost device that the refresh session is gone when it is not. Both
-        // cleanups and the family removal are armed to fail, both cleanups are attempted and
-        // logged, and the answer is an error the caller can retry.
+        // cleanups are armed to fail, both are attempted and logged, and the answer is an error
+        // the caller can retry.
         let mut cfg = base_config();
         cfg.email_verification.required = false;
         let Some(h) = harness(cfg, None) else { return };
         let Some((_id, auth)) = logged_in(&h, "down@x.io", "pw").await else { return };
 
         h.stores.fail_next_cleanup_writes(2);
-        h.stores.fail_next_family_removals(1);
         let (events, capture) = crate::log_capture::capture_events();
         assert!(matches!(
             h.engine
@@ -1097,8 +1141,7 @@ mod tests {
         assert!(events.contains_at(tracing::Level::WARN, "logout: session cleanup failed"));
         assert!(events.contains_at(tracing::Level::WARN, "logout: grace pointer cleanup failed"));
 
-        // Every removal was refused, and the session survives them —
-        // which is what the error answer tells the caller to retry.
+        // The sign-in ended before the cleanups were refused, so no session of it is left.
         let store: &dyn crate::traits::SessionStore = h.stores.as_ref();
         assert!(matches!(
             store
@@ -1107,7 +1150,7 @@ mod tests {
                     &RawRefreshToken::from_raw(auth.refresh_token.clone()).redis_hash(),
                 )
                 .await,
-            Ok(Some(_))
+            Ok(None)
         ));
     }
 

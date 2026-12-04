@@ -4,7 +4,7 @@
 //! HMAC-SHA-256 hashes low-entropy identifiers (emails, `tenant:email`) so they are
 //! not dictionary-reversible. Digest equality is always checked in constant time.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::compare::constant_time_eq;

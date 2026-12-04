@@ -31,6 +31,8 @@ use crate::traits::{
 /// while staying within 45 chars.
 pub(crate) const MAX_IP_LENGTH: usize = 45;
 
+pub(crate) use revoke::WithoutFamily;
+
 /// One session's display-safe projection, returned to the user by [`SessionService::list_sessions`].
 /// The `id` is the first eight hex chars of the session hash — a short display id — and
 /// `is_current` flags the caller's own session.
@@ -260,8 +262,9 @@ impl SessionService {
     /// sessions of its family and their access tokens, the caller's own when the revoked session
     /// is of the caller's sign-in. A hash that is not 64 lowercase hex is
     /// rejected as [`AuthError::SessionNotFound`] (callers cannot distinguish a bad format
-    /// from an absent session, blocking format enumeration), and the store's atomic
-    /// membership-then-delete closes the TOCTOU between the ownership check and the delete.
+    /// from an absent session, blocking format enumeration). A record naming a family is ended
+    /// by one ownership-checked store operation; one naming none, or undecodable, is removed
+    /// without advancing the account's token epoch.
     ///
     /// # Errors
     ///
@@ -273,56 +276,11 @@ impl SessionService {
         user_id: &str,
         session_hash: &str,
     ) -> Result<(), AuthError> {
-        self.end_owned_session(tenant_id, user_id, session_hash)
+        self.end_owned_session(tenant_id, user_id, session_hash, WithoutFamily::Remove)
             .await
-            .map(|_named| ())
     }
 
-    /// [`Self::revoke_session`], answering whether the session's record named a family, and so
-    /// whether its access tokens were cut by name.
-    ///
-    /// When the session is removed but the rest of its sign-in cannot be ended, the account's
-    /// token epoch is advanced before the failure is returned. The session is already gone, so a
-    /// retry answers [`AuthError::SessionNotFound`] and could never reach its access tokens again;
-    /// the epoch is then the only lever left that stops them before they expire.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::revoke_session`]. The failure that stopped the sign-in from ending is returned
-    /// also when the epoch was advanced.
-    pub(crate) async fn end_owned_session(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-        session_hash: &str,
-    ) -> Result<bool, AuthError> {
-        if !is_session_hash(session_hash) {
-            return Err(AuthError::SessionNotFound);
-        }
-        let subject = self.subject(Some(tenant_id), user_id);
-        let mut removed = Vec::new();
-        let ended = self.end_session(&subject, session_hash, &mut removed).await;
-        if ended.is_err() && !removed.is_empty() {
-            self.bump_epoch_after_partial_end(&subject).await;
-        }
-        ended
-    }
-
-    /// Advance `subject`'s token epoch after a session was removed but its sign-in was not ended.
-    /// A failure here is logged, not returned: the caller already reports the failure that
-    /// stopped the sign-in from ending.
-    async fn bump_epoch_after_partial_end(&self, subject: &str) {
-        if let Err(error) = self.store.bump_epoch(SessionKind::Dashboard, subject).await {
-            let cause = crate::services::failure_cause(&error);
-            tracing::error!(
-                event = "RUST_AUTH_SESSION_ACCESS_NOT_ENDED",
-                cause,
-                "sessions: a revoked session's access tokens were neither refused nor cut by epoch"
-            );
-        }
-    }
-
-    /// Remove one session of `subject`, ownership-checked, and then the rest of its sign-in,
+    /// Evict one session of `subject`, ownership-checked, and then the rest of its sign-in,
     /// access tokens included. The family is read first, from the record the removal deletes, and
     /// used only once the removal has shown the session to be the subject's. A record naming no
     /// family ends alone. A record that cannot be read ends nothing: the failure is returned
@@ -333,14 +291,14 @@ impl SessionService {
         subject: &str,
         session_hash: &str,
         removed: &mut Vec<String>,
-    ) -> Result<bool, AuthError> {
+    ) -> Result<(), AuthError> {
         let family = self.family_of(session_hash).await?;
         self.store
             .revoke_session(SessionKind::Dashboard, subject, session_hash)
             .await?;
         removed.push(session_hash.to_owned());
         let Some(family) = family else {
-            return Ok(false);
+            return Ok(());
         };
         let store = self.store.as_ref();
         end_sign_in(
@@ -351,8 +309,7 @@ impl SessionService {
             self.access_ttl,
             removed,
         )
-        .await?;
-        Ok(true)
+        .await
     }
 
     /// The family a session's record names, in the form a token's `sid` carries; `None` for an
@@ -699,6 +656,7 @@ fn detect_os(ua: &str) -> &'static str {
 }
 
 mod eviction;
+mod revoke;
 
 #[cfg(test)]
 mod tests {
@@ -707,6 +665,7 @@ mod tests {
     const TEST_IDENTIFIER_KEY: [u8; 64] = [9u8; 64];
 
     mod damaged_detail_tests;
+    mod default_revoke_tests;
     mod eviction_failure_tests;
     mod eviction_sign_in_tests;
     mod listing_failure_tests;
@@ -1895,6 +1854,20 @@ mod tests {
         ) -> Result<(), AuthError> {
             Ok(())
         }
+        async fn find_consumed_family(
+            &self,
+            _kind: SessionKind,
+            _token_hash: &str,
+        ) -> Result<Option<String>, AuthError> {
+            Ok(None)
+        }
+        async fn delete_refresh_session(
+            &self,
+            _kind: SessionKind,
+            _token_hash: &str,
+        ) -> Result<(), AuthError> {
+            Ok(())
+        }
         async fn find_family_owner(
             &self,
             _kind: SessionKind,
@@ -2128,6 +2101,18 @@ mod tests {
                 .await
                 .is_ok()
         );
+        assert!(matches!(
+            store
+                .find_consumed_family(SessionKind::Dashboard, "h")
+                .await,
+            Ok(None)
+        ));
+        assert!(
+            store
+                .delete_refresh_session(SessionKind::Dashboard, "h")
+                .await
+                .is_ok()
+        );
         assert!(
             store
                 .find_family_owner(SessionKind::Dashboard, "fam-1")
@@ -2282,7 +2267,7 @@ mod tests {
         );
         drop(guard);
         assert!(events.contains_at(
-            tracing::Level::WARN,
+            tracing::Level::ERROR,
             "sessions: eviction of an over-cap session failed"
         ));
         assert!(events.contains("RUST_AUTH_SESSION_EVICTION_FAILED"));
