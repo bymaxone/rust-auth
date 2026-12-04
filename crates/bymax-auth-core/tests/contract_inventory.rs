@@ -252,7 +252,7 @@ fn every_record_encoding_is_read_or_pending() {
                 "emailChangeContext",
             ],
             &[],
-            &[],
+            &[("idTokenNonce", "the server-issued ID-token nonce")],
         ),
     );
 }
