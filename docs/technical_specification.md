@@ -3445,7 +3445,7 @@ pub struct RequirePlatformRole<R: PlatformRole>(pub PlatformClaims, pub PhantomD
   flag at `{ns}:uev:{subject}` only where `email_verification.required`, and
   `subject = hmac_sha256(hmacKey, "dashboard:{utf8 byte length of tenantId}:{tenantId}:{userId}")`
   in lower-case hex, TTL `user_status_cache_ttl`), falling back to the tenant-scoped user store
-  on a miss and re-caching. An account that no longer exists is `token_invalid` and is not
+  on a miss and re-caching; a refused or failed cache write is logged (`RUST_AUTH_ACCOUNT_STATUS_CACHE_WRITE_FAILED`) and the request goes on with the repository's answer. An account that no longer exists is `token_invalid` and is not
   cached. If the status is in the configured `blocked_statuses`, it rejects with the
   status-specific code: `AccountBanned` / `AccountInactive` / `AccountSuspended` /
   `PendingApproval` (all 403); a blocked status is reported before an unverified address. The

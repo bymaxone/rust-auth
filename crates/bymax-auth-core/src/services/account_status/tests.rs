@@ -369,3 +369,113 @@ async fn a_zero_ttl_never_reaches_the_cache_at_all() {
     assert!(engine.assert_user_active(&id, TENANT).await.is_ok());
     assert!(engine.invalidate_account_status(&id, TENANT).await.is_ok());
 }
+
+/// A cache that answers every read with a miss and refuses writes, the shape of a Redis over its
+/// memory limit under `noeviction`. The status write is refused unless `status_accepted`; the
+/// verified-flag write is always refused and counted, so a test can tell it was attempted.
+struct WriteRefusingCache {
+    status_accepted: bool,
+    verified_attempts: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl UserStatusCacheStore for WriteRefusingCache {
+    async fn get_status(&self, _: &str) -> Result<Option<String>, AuthError> {
+        Ok(None)
+    }
+    async fn get_verified(&self, _: &str) -> Result<Option<bool>, AuthError> {
+        Ok(None)
+    }
+    async fn put_status(&self, _: &str, _: &str, _: u64) -> Result<(), AuthError> {
+        if self.status_accepted {
+            Ok(())
+        } else {
+            Err(down())
+        }
+    }
+    async fn put_verified(&self, _: &str, _: bool, _: u64) -> Result<(), AuthError> {
+        self.verified_attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(down())
+    }
+    async fn invalidate(&self, _: &str) -> Result<(), AuthError> {
+        Ok(())
+    }
+}
+
+/// An engine over the harness's stores whose status cache is `cache`.
+fn engine_with_write_refusing_cache(
+    h: &Harness,
+    cfg: AuthConfig,
+    cache: WriteRefusingCache,
+) -> Option<AuthEngine> {
+    let built = AuthEngine::builder()
+        .config(cfg)
+        .environment(Environment::Test)
+        .user_repository(h.users.clone())
+        .email_provider(h.emails.clone())
+        .redis_stores(h.stores.clone())
+        .user_status_cache(Arc::new(cache))
+        .build();
+    assert!(
+        built.is_ok(),
+        "the engine must build: {:?}",
+        built.as_ref().err()
+    );
+    built.ok()
+}
+
+#[tokio::test]
+async fn a_refused_cache_write_does_not_change_what_the_repository_answered() {
+    let Some(h) = harness(base_config(), None) else { unreachable!() };
+    let id = seeded(&h).await;
+    let cache = WriteRefusingCache {
+        status_accepted: false,
+        verified_attempts: Arc::default(),
+    };
+    let Some(engine) = engine_with_write_refusing_cache(&h, base_config(), cache) else {
+        unreachable!()
+    };
+
+    let (events, capture) = crate::log_capture::capture_events();
+    let active = engine.assert_user_active(&id, TENANT).await;
+    assert!(active.is_ok(), "{active:?}");
+    ban(&h, &id).await;
+    let banned = engine.assert_user_active(&id, TENANT).await;
+    drop(capture);
+    assert!(
+        matches!(banned, Err(AuthError::AccountBanned)),
+        "a banned account answered {banned:?}"
+    );
+    assert!(events.contains_at(tracing::Level::ERROR, "account status cache: write failed"));
+}
+
+#[tokio::test]
+async fn a_refused_verified_flag_write_does_not_change_the_unverified_answer() {
+    let Some(h) = harness(verification_required(), None) else { unreachable!() };
+    let id = h
+        .seed(SeedUser {
+            email_verified: false,
+            ..SeedUser::active("u@example.com", "pw123456")
+        })
+        .await;
+    let verified_attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let cache = WriteRefusingCache {
+        status_accepted: true,
+        verified_attempts: verified_attempts.clone(),
+    };
+    let Some(engine) = engine_with_write_refusing_cache(&h, verification_required(), cache) else {
+        unreachable!()
+    };
+
+    let gate = engine.assert_user_active_and_verified(&id, TENANT).await;
+    assert!(
+        matches!(gate, Err(AuthError::EmailNotVerified)),
+        "an unverified account answered {gate:?}"
+    );
+    assert_eq!(
+        verified_attempts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the verified-flag write must have been attempted and refused"
+    );
+}

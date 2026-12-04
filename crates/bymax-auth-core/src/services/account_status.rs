@@ -66,17 +66,41 @@ impl AuthEngine {
             .map_err(map_repository_error)?
             .ok_or(AuthError::TokenInvalid)?;
         if let Some((cache, ttl)) = cache {
-            cache.put_status(&subject, &user.status, ttl).await?;
-            if self.config().config().email_verification.required {
-                cache
-                    .put_verified(&subject, user.email_verified, ttl)
-                    .await?;
-            }
+            self.fill_status_cache(cache, &subject, (&user.status, user.email_verified), ttl)
+                .await;
         }
         Ok(AccountFacts {
             status: user.status,
             verified: Some(user.email_verified),
         })
+    }
+
+    /// Cache what one repository read answered. A failed write is logged and the request goes on
+    /// with that answer: the repository has already told the gate the account's status, and a
+    /// store that refuses the write (a Redis over its memory limit refuses one) would otherwise
+    /// turn a blocked account's refusal into a store error. The cost of a missed write is one more
+    /// repository read on the next request.
+    async fn fill_status_cache(
+        &self,
+        cache: &dyn UserStatusCacheStore,
+        subject: &str,
+        (status, verified): (&str, bool),
+        ttl: u64,
+    ) {
+        let written = async {
+            cache.put_status(subject, status, ttl).await?;
+            if self.config().config().email_verification.required {
+                cache.put_verified(subject, verified, ttl).await?;
+            }
+            Ok::<(), AuthError>(())
+        }
+        .await;
+        if written.is_err() {
+            tracing::error!(
+                event = "RUST_AUTH_ACCOUNT_STATUS_CACHE_WRITE_FAILED",
+                "account status cache: write failed"
+            );
+        }
     }
 
     /// The gate: refuse a blocked status, then (when `check_verified` and the deployment requires
