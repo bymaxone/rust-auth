@@ -207,7 +207,8 @@ impl AuthEngine {
     /// # Errors
     ///
     /// Returns [`AuthError::SessionNotFound`] for a malformed/unowned hash, or a store
-    /// [`AuthError`].
+    /// [`AuthError`]. A record that cannot be read is a store error and leaves the session in
+    /// place, so the call can be retried.
     pub async fn revoke_user_session(
         &self,
         tenant_id: &str,
@@ -623,7 +624,7 @@ fn current_session_hash(raw_refresh: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::auth::test_support::{base_config, harness};
+    use crate::services::auth::test_support::{Harness, base_config, harness};
     use crate::services::{new_uuid_v4, now_unix};
     use bymax_auth_types::DashboardType;
 
@@ -853,12 +854,44 @@ mod tests {
     /// user who just signed out a device they believe is compromised that it worked.
     #[tokio::test]
     async fn a_device_revoke_propagates_a_failed_epoch_bump() {
-        use crate::services::auth::test_support::SeedUser;
+        let Some(h) = harness(base_config(), None) else { return };
+        let (id, session_hash) = familyless_session(&h, "bump-fails@example.com").await;
+
+        h.stores.fail_next_epoch_bumps(1);
+
+        let revoked = h.engine.revoke_user_session("t1", &id, &session_hash).await;
+        assert!(
+            revoked.is_err(),
+            "a revoke whose epoch bump failed must not report success: {revoked:?}"
+        );
+    }
+
+    /// A revoke of a session whose record names no family advances the account's token epoch,
+    /// the only lever left that refuses the session's access tokens.
+    #[tokio::test]
+    async fn a_device_revoke_of_a_familyless_session_advances_the_epoch() {
         use crate::traits::SessionStore as _;
         let Some(h) = harness(base_config(), None) else { return };
-        let id = h
-            .seed(SeedUser::active("bump-fails@example.com", "pw123456"))
+        let (id, session_hash) = familyless_session(&h, "familyless@example.com").await;
+        let subject =
+            h.engine
+                .session_subject(crate::traits::SessionKind::Dashboard, Some("t1"), &id);
+
+        let revoked = h.engine.revoke_user_session("t1", &id, &session_hash).await;
+        assert!(revoked.is_ok(), "{revoked:?}");
+        let epoch = h
+            .stores
+            .current_epoch(crate::traits::SessionKind::Dashboard, &subject)
             .await;
+        assert!(matches!(epoch, Ok(1)), "{epoch:?}");
+    }
+
+    /// A seeded `t1` account holding one owned session whose record names no family; returns the
+    /// account id and the session hash.
+    async fn familyless_session(h: &Harness, email: &str) -> (String, String) {
+        use crate::services::auth::test_support::SeedUser;
+        use crate::traits::SessionStore as _;
+        let id = h.seed(SeedUser::active(email, "pw123456")).await;
 
         // A real, owned session: the revoke is ownership-checked and would refuse a bogus hash
         // long before it reached the bump.
@@ -891,14 +924,7 @@ mod tests {
                 .await
                 .is_ok()
         );
-
-        h.stores.fail_next_epoch_bumps(1);
-
-        let revoked = h.engine.revoke_user_session("t1", &id, &session_hash).await;
-        assert!(
-            revoked.is_err(),
-            "a revoke whose epoch bump failed must not report success: {revoked:?}"
-        );
+        (id, session_hash)
     }
 
     /// A suspended account mints no ticket either, whatever its token still says.

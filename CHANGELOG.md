@@ -37,6 +37,8 @@ marked BREAKING, never signalled by the number.
 
 - **A refused removal during eviction is logged at error level.** `RUST_AUTH_SESSION_EVICTION_FAILED` moves from `warn` to `error`. **Apply:** adjust an alert that filtered that code by level.
 
+- **Behaviour change: eviction past the session limit keeps a session whose record cannot be read.** The record was read as naming no family, so the evicted session alone was removed and the rest of its sign-in stayed live and could keep refreshing. Eviction now leaves such a session in place, logs `RUST_AUTH_SESSION_EVICTION_FAILED`, and the sign-in that triggered it still succeeds; a later sign-in retries the eviction. **Apply:** none.
+
 - **A replayed refresh token names the family's owner when a rotation lands during the read.** If every member read rotated before its record was read, no owner was found, so the owner's session index was not pruned and the reuse hook got no user id. The Redis store now reads the family again. **Apply:** none.
 
 ### Known limits
