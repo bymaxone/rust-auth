@@ -39,6 +39,8 @@ marked BREAKING, never signalled by the number.
 
 - **Behaviour change: eviction past the session limit keeps a session whose record cannot be read.** The record was read as naming no family, so the evicted session alone was removed and the rest of its sign-in stayed live and could keep refreshing. Eviction now leaves such a session in place, logs `RUST_AUTH_SESSION_EVICTION_FAILED`, and the sign-in that triggered it still succeeds; a later sign-in retries the eviction. **Apply:** none.
 
+- **`AuthHooks::on_session_evicted` fires only for a session that eviction removed.** It fired for every victim chosen past the session limit, including one the store refused to remove or whose record could not be read. That session stayed live, and the next sign-in that removed it fired the hook a second time for the same hash. A kept session is now reported only when it is removed. **Apply:** a host that counts `on_session_evicted` calls as removals needs no change; one that expected a call for a refused eviction reads the `RUST_AUTH_SESSION_EVICTION_FAILED` log event instead.
+
 - **A replayed refresh token names the family's owner when a rotation lands during the read.** If every member read rotated before its record was read, no owner was found, so the owner's session index was not pruned and the reuse hook got no user id. The Redis store now reads the family again. **Apply:** none.
 
 ### Known limits
