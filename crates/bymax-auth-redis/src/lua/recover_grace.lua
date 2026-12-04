@@ -23,7 +23,7 @@
 -- The first write is the `EXPIRE` of the account index, which the gate has just shown to exist.
 -- A server over its memory limit under `noeviction` refuses a script at its first write that
 -- may take memory, and a refused recovery reads on the client's next retry as the reuse of a
--- consumed token, which revokes the whole family. An `EXPIRE` is not refused, and once it has
+-- consumed token. An `EXPIRE` is not refused, and once it has
 -- run the writes after it are not either.
 --
 -- KEYS[1] rt:{new_hash}        the recovered session record
