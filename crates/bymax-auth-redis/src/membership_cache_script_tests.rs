@@ -51,7 +51,7 @@ fn on(command: &str, slot: usize) -> (String, String) {
 }
 
 #[test]
-fn a_bump_is_incr_then_expire_of_its_one_key() {
+fn a_bump_is_expire_then_incr_then_expire_of_its_one_key() {
     let rule = statement("bump");
     let (incr, expire) = (rule.find("INCR"), rule.find("EXPIRE"));
     assert!(
@@ -59,7 +59,10 @@ fn a_bump_is_incr_then_expire_of_its_one_key() {
         "{rule}"
     );
     assert!(rule.contains("every bump"));
-    assert_eq!(calls(BUMP), [on("INCR", 1), on("EXPIRE", 1)]);
+    assert_eq!(
+        calls(BUMP),
+        [on("EXPIRE", 1), on("INCR", 1), on("EXPIRE", 1)]
+    );
     // The expiry is unconditional: no branch stands between the two commands.
     assert!(!code(BUMP).contains("if "));
 }

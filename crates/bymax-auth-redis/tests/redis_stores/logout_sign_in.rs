@@ -101,9 +101,9 @@ async fn a_refused_entry_removes_nothing() {
     assert!(created.is_ok());
     let sid = record("re").family_id;
 
-    // A TTL of zero is refused by `SET ... EX`, which is the script's first write.
+    // A lifetime Redis cannot parse is refused at the script's first write.
     let refused = stores
-        .revoke_family_with_access(kind, &sid, Some(&subject("re")), 0)
+        .revoke_family_with_access(kind, &sid, Some(&subject("re")), u64::MAX)
         .await;
     assert!(refused.is_err());
     assert!(matches!(
