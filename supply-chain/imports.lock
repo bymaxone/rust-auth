@@ -302,8 +302,8 @@ user-login = "tarcieri"
 user-name = "Tony Arcieri"
 
 [[publisher.serde_json]]
-version = "1.0.154"
-when = "2026-10-11"
+version = "1.0.157"
+when = "2026-12-07"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
