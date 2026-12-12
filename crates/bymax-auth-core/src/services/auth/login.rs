@@ -342,9 +342,10 @@ impl AuthEngine {
     /// Clear an account's brute-force lockout so the next attempt is judged on its merits.
     ///
     /// A lockout is a denial of service the library imposes on its own users, and until now it
-    /// could only be waited out: the counter is keyed by an HMAC of `{tenant_id}:{email}`
-    /// under the library's own HMAC key, which no consumer can derive, so a host facing "I am
-    /// locked out and I need in now" had nothing to offer. ASVS v5 §6.1.1 asks for an
+    /// could only be waited out: the counter is keyed by an HMAC of
+    /// `dashboard:{utf8ByteLength(tenant_id)}:{tenant_id}:{email}` under the library's own HMAC
+    /// key, which no consumer can derive, so a host facing "I am locked out and I need in now"
+    /// had nothing to offer. ASVS v5 §6.1.1 asks for an
     /// administrative path to clear it — and the lockout is also the lever an attacker pulls
     /// to deny service to a specific account, which makes the ability to undo it part of the
     /// defence rather than a convenience.
