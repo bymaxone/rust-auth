@@ -12,8 +12,8 @@
 //!   failure is the generic [`AuthError::InvalidCredentials`].
 //! - **No PII in store keys.** The brute-force identifier is `hmac_sha256("platform:{email}")`
 //!   (hex) under the engine's derived key — the `platform:` namespace keeps it disjoint from the
-//!   dashboard `{tenant}:{email}` identifiers, so a platform and a dashboard account sharing an
-//!   email never share a lockout counter.
+//!   dashboard `dashboard:{len}:{tenant}:{email}` identifiers, so a platform and a dashboard
+//!   account sharing an email never share a lockout counter.
 //! - **No tenant / verification / OAuth surface.** Platform admins are provisioned directly:
 //!   there is no email-verification gate and no OAuth path here, by construction.
 //! - **MFA via [`MfaContext::Platform`].** An MFA-enabled admin gets a challenge whose temp

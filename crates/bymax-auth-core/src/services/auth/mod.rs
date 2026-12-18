@@ -13,6 +13,8 @@ mod email_change;
 mod email_verification;
 #[cfg(test)]
 mod hook_delivery_tests;
+#[cfg(test)]
+mod identifier_preimage_tests;
 mod invitation;
 mod lockout;
 #[cfg(test)]
@@ -270,11 +272,6 @@ impl AuthEngine {
         }
     }
 
-    /// The no-PII hashed identifier for a `(tenant_id, email)` pair: the hex of
-    /// `HMAC-SHA-256("{tenant_id}:{email}")` under the engine's derived identifier key. The
-    /// same value keys the brute-force counter and the OTP record (§7.1.2 / §7.1.6 / §7.7);
-    /// HMAC blocks dictionary reversal of the low-entropy email and the output is pure hex,
-    /// so it never carries PII into a store key.
     /// The brute-force counter key for a dashboard account.
     ///
     /// The identity PLANE is part of the preimage, not just the tenant. Without it a tenant
@@ -286,10 +283,11 @@ impl AuthEngine {
     /// carry their plane for exactly this reason.
     ///
     /// Deliberately NOT [`Self::hashed_identifier`]: that value also keys the OTP records,
-    /// whose keyspace is shared byte-for-byte with nest-auth and is already purpose-scoped
-    /// (`otp:{purpose}:`), so it cannot collide and must not move.
+    /// whose keyspace is purpose-scoped (`otp:{purpose}:`) and has no plane segment. The tenant
+    /// id is length-prefixed in UTF-8 bytes here too, so a colon inside the tenant id or the
+    /// email moves no boundary; the email, which nothing follows, stays last and bare.
     pub(crate) fn lockout_identifier(&self, tenant_id: &str, email: &str) -> String {
-        let input = format!("dashboard:{tenant_id}:{email}");
+        let input = format!("dashboard:{}:{tenant_id}:{email}", tenant_id.len());
         to_hex(&hmac_sha256(self.config().hmac_key(), input.as_bytes()))
     }
 
@@ -339,8 +337,15 @@ impl AuthEngine {
         to_hex(&hmac_sha256(self.config().hmac_key(), email.as_bytes()))
     }
 
+    /// The no-PII hashed identifier of the OTP records for a `(tenant_id, email)` pair: the hex
+    /// of `HMAC-SHA-256("{utf8ByteLength(tenant_id)}:{tenant_id}:{email}")` under the configured
+    /// `hmac_key`. The tenant id and the email are both caller-chosen, so the
+    /// tenant id is length-prefixed in UTF-8 bytes: a colon inside either moves no boundary,
+    /// and `("a", "b:c@x")` never resolves to the record of `("a:b", "c@x")`. The email, which
+    /// nothing follows, stays last and bare. HMAC blocks dictionary reversal of the low-entropy
+    /// email and the output is pure hex, so it never carries PII into a store key.
     pub(crate) fn hashed_identifier(&self, tenant_id: &str, email: &str) -> String {
-        let input = format!("{tenant_id}:{email}");
+        let input = format!("{}:{tenant_id}:{email}", tenant_id.len());
         to_hex(&hmac_sha256(self.config().hmac_key(), input.as_bytes()))
     }
 
@@ -779,7 +784,7 @@ mod tests {
     async fn every_identifier_preimage_matches_the_shared_wire_contract() {
         // These decide which records the two backends share. The `dashboard:` segment is what
         // keeps a tenant whose id is literally `platform` out of the platform lockout counter;
-        // the OTP preimage stays bare because its keyspace is already purpose-scoped; the
+        // the OTP preimage carries no plane because its keyspace is already purpose-scoped; the
         // invitee index is an HMAC rather than a plain digest because an address carries far
         // too little entropy for SHA-256 to hide it. Any of them drifting on one side alone
         // splits a keyspace the two implementations are supposed to share.
@@ -788,6 +793,7 @@ mod tests {
         let key = h.engine.config().hmac_key();
         let expect_preimage = |name: &str, actual: &str| {
             let template = crate::services::contract_preimage(name)
+                .replace("{utf8ByteLength(tenantId)}", "2")
                 .replace("{tenantId}", "t1")
                 .replace("{email}", "user@example.com");
             assert_eq!(
