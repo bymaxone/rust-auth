@@ -22,7 +22,7 @@
     "A case that needs an ill-formed string states it as UTF-16 code units beside its `case`, for",
     "example `unpairedSurrogateCodeUnits: [55296]`, and each library's test builds the string itself."
   ],
-  "version": 10,
+  "version": 11,
   "hmacKeyDerivation": {
     "$comment": [
       "The identifier-hashing key both sides derive from the identifier secret, and one",
@@ -46,10 +46,10 @@
       {
         "secret": "0123456789abcdef0123456789abcdef",
         "derivedKeyHex": "0dd66555bd2d89e0eb4ce050f1fef427bea6799bec27fb8e313f69ab965048c1",
-        "identifierMessage": "tenant-a:user@example.com",
-        "identifierHex": "609a759522bd8b397748fad2dbde07957cea580fe4f4f1f0ce0f526485de2b6d",
+        "identifierMessage": "8:tenant-a:user@example.com",
+        "identifierHex": "842bc4fd56299577accb86d74b9deb39217f5970841f651b1ea1d5e1731bad22",
         "otpCode": "123456",
-        "otpRecordCodeHex": "d3483e9ed6fe3d6fc54ab28ac5d69dc6a60399d3519fdc0de95dbe77b9065327"
+        "otpRecordCodeHex": "8214727be3c7f4ba349bf7c3e5f62edc5424ef3bc63b4543f12a5cb2dab7f1f0"
       }
     ]
   },
@@ -106,6 +106,7 @@
     "totpReplayMarker": "tu",
     "oauthState": "os",
     "wsTicket": "wst",
+    "idTokenNonce": "oin",
     "invitation": "inv",
     "recoveryCodeClaim": "rcu",
     "recentAuthMarker": "ra",
@@ -948,9 +949,16 @@
       "successful one cleared their lockout mid-attack. `tenantId` comes from the request body",
       "whenever no resolver is configured, which is the default, so it was attacker-chosen.",
       "",
-      "The OTP identifier is deliberately NOT plane-scoped and keeps the bare",
-      "`{tenantId}:{email}` shape: its keyspace is already purpose-scoped (`otp:{purpose}:`),",
-      "the platform plane has no OTP flow, and moving it would split records in flight.",
+      "The OTP identifier is deliberately NOT plane-scoped: its keyspace is already",
+      "purpose-scoped (`otp:{purpose}:`) and the platform plane has no OTP flow.",
+      "",
+      "The dashboard counter and the OTP record both join two free-text fields, a tenant and an",
+      "address, so a bare `:` between them let one pair's preimage equal another's: tenant `a`",
+      "with address `b:c@x` and tenant `a:b` with address `c@x` named one record. Both therefore",
+      "prefix the tenant with its length in UTF-8 bytes, the encoding `userSubjectPreimages`",
+      "pins, and leave the address last and unprefixed because nothing follows it. Records and",
+      "counters written under the earlier bare shape are not read under this one: an",
+      "unexpired code is refused and a lockout counter starts again from zero, once.",
       "",
       "The invitee index takes the canonicalized address alone — the tenant is already a literal",
       "segment of that key. It is an HMAC and not a bare digest for the reason all of these are:",
@@ -961,9 +969,9 @@
       "follows it. The pending set of a workspace is keyed on the workspace subject of",
       "`workspaceMembershipCache`. None of the three starts with a prefix any other preimage uses."
     ],
-    "dashboard": "hmac_sha256(hmacKey, 'dashboard:{tenantId}:{email}')",
+    "dashboard": "hmac_sha256(hmacKey, 'dashboard:{utf8ByteLength(tenantId)}:{tenantId}:{email}')",
     "platform": "hmac_sha256(hmacKey, 'platform:{email}')",
-    "otpRecord": "hmac_sha256(hmacKey, '{tenantId}:{email}')",
+    "otpRecord": "hmac_sha256(hmacKey, '{utf8ByteLength(tenantId)}:{tenantId}:{email}')",
     "inviteeIndex": "hmac_sha256(hmacKey, '{email}')",
     "workspaceInvitationEmail": "wie:{utf8ByteLength(tenantId)}:{tenantId}:{utf8ByteLength(workspaceId)}:{workspaceId}:{email}",
     "workspaceInviterRate": "wir:{utf8ByteLength(tenantId)}:{tenantId}:{userId}"
@@ -1260,7 +1268,9 @@
         "refused exactly like an unknown token (`auth.email_change_token_invalid`), so no record",
         "escapes the binding by omission. The empty string is not a missing field, but an account",
         "with no password cannot request an address change, so a writer never produces it here; a",
-        "reader accepts it as a value, not as an absence."
+        "reader that meets it treats it as the state of an account with no password: it accepts it",
+        "while the account still has none, and refuses it once the account has one, exactly as for a",
+        "token whose password changed."
       ],
       "passwordFingerprint": "sha256 of the account's password hash when the token was minted. A writer never produces the empty string for this record."
     },
@@ -1273,6 +1283,12 @@
         "passwordFingerprint"
       ],
       "passwordFingerprint": "sha256 of the account's password hash at the moment the token was minted, or the empty string when the account had none. Several reset tokens can be alive at once, and completing one used to leave the rest valid — the wrong end state exactly when it matters, since a victim resetting BECAUSE an attacker read a link from their mailbox had not closed the link the attacker read. The binding makes the first completed reset invalidate all of them, with no per-user index to keep in step. The field is REQUIRED: a record without it, or with a non-string value, is refused exactly like an unknown token (`auth.password_reset_token_invalid`), so no record escapes the binding by omission. The empty string is not a missing field: it is the value for an account that had no password when the token was minted, and it is compared like any other value: accepted while the account still has no password, refused like a stale token once it has one."
+    },
+    "idTokenNonce": {
+      "key": "oin:{sha256(nonce)}",
+      "value": "{provider}:{tenantId}",
+      "ttlSeconds": 600,
+      "$comment": "The one-time nonce of a native ID-token sign-in, issued by POST oauth/:provider/nonce and consumed by POST oauth/:provider/token. Only the SHA-256 of the 64-hex nonce is a key, the value is the provider and tenant it was issued for, and it is written with its lifetime in one command. In server mode the verified token's `nonce` claim must equal the raw nonce (Google) or its lowercase SHA-256 hex (Apple), and that comparison happens before the nonce is spent; a token without a matching claim answers 401 auth.oauth_failed and spends nothing. The sign-in reads and deletes it in one step after the token verified, whether or not the binding matches, so a nonce presented for another provider or tenant is spent. A missing, expired, used or mismatched nonce answers 401 auth.oauth_failed; a Redis failure fails the sign-in closed and never falls back to a nonce the client chose. oauth.idTokenNonce: 'client' opts out and never reads this key."
     },
     "oauthState": {
       "key": "os:{sha256(state)}",
@@ -1371,11 +1387,14 @@
     "invitationRevoke": "10/3600",
     "emailChangeRequest": "3/300",
     "emailChangeConfirm": "5/60",
+    "accountDeletion": "3/300",
     "listSessions": "30/60",
     "revokeSession": "10/60",
     "revokeAllSessions": "5/60",
     "oauthInitiate": "10/60",
     "oauthCallback": "10/60",
+    "oauthIdToken": "5/60",
+    "oauthIdTokenNonce": "10/60",
     "workspaceList": "30/60",
     "workspaceAccess": "60/60",
     "workspaceSwitch": "20/60",
@@ -1857,11 +1876,14 @@
       "POST password/resend-otp",
       "POST email/change",
       "POST email/change/confirm",
+      "POST account/delete",
       "POST mfa/verify-enable",
       "POST mfa/challenge",
       "POST mfa/disable",
       "POST mfa/recovery-codes",
       "POST platform/login",
+      "POST oauth/:provider/token",
+      "POST oauth/:provider/nonce",
       "POST platform/mfa/challenge",
       "POST platform/mfa/verify-enable",
       "POST platform/mfa/disable",

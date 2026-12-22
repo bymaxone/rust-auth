@@ -468,6 +468,30 @@ mod tests {
         ]
     }
 
+    /// Limits the contract names and this crate has not built yet, each with the change that
+    /// removes it. Every entry must be in the contract and absent from the catalog.
+    const PENDING_LIMITS: &[Pending] = &[
+        Pending {
+            name: "accountDeletion",
+            until: "the account-deletion route",
+        },
+        Pending {
+            name: "oauthIdToken",
+            until: "the ID-token sign-in",
+        },
+        Pending {
+            name: "oauthIdTokenNonce",
+            until: "the server-issued ID-token nonce",
+        },
+    ];
+
+    /// A contract name this crate has not built, and the change that builds it.
+    #[derive(Debug)]
+    struct Pending {
+        name: &'static str,
+        until: &'static str,
+    }
+
     #[test]
     fn every_default_limit_matches_the_shared_wire_contract() {
         let contract = contract_limits();
@@ -486,12 +510,42 @@ mod tests {
         }
 
         // And the contract names no route this catalog is missing: an entry on one side only
-        // is a route whose limit nobody agreed on.
-        let named = contract
+        // is a route whose limit nobody agreed on. The names compared are the contract's minus
+        // the pending ones, so a wrong pending entry cannot hide a missing limit.
+        let in_contract: std::collections::BTreeSet<&str> = contract
             .as_object()
-            .map(|table| table.keys().filter(|key| !key.starts_with('$')).count())
+            .map(|table| {
+                table
+                    .keys()
+                    .filter(|key| !key.starts_with('$'))
+                    .map(String::as_str)
+                    .collect()
+            })
             .unwrap_or_default();
-        assert_eq!(named, pairs.len());
+        let pending: std::collections::BTreeSet<&str> =
+            PENDING_LIMITS.iter().map(|entry| entry.name).collect();
+        let catalog: std::collections::BTreeSet<&str> =
+            pairs.iter().map(|(name, _)| *name).collect();
+        let unknown: Vec<_> = pending.difference(&in_contract).collect();
+        assert!(
+            unknown.is_empty(),
+            "a pending limit is not in the contract: {unknown:?}"
+        );
+        assert!(
+            PENDING_LIMITS.iter().all(|entry| !entry.until.is_empty()),
+            "every pending entry names the change that removes it"
+        );
+        let built_already: Vec<&Pending> = PENDING_LIMITS
+            .iter()
+            .filter(|entry| catalog.contains(entry.name))
+            .collect();
+        assert!(
+            built_already.is_empty(),
+            "a pending entry is built already; remove it from PENDING_LIMITS: {built_already:?}"
+        );
+        let expected: std::collections::BTreeSet<&str> =
+            in_contract.difference(&pending).copied().collect();
+        assert_eq!(catalog, expected);
     }
 
     #[test]

@@ -370,6 +370,20 @@ mod tests {
         }
     }
 
+    /// Prefixes the contract carries and this crate has not built yet, each with the change that
+    /// removes it. Every entry must be in the contract and absent from the model.
+    const PENDING_PREFIXES: &[Pending] = &[Pending {
+        name: "idTokenNonce",
+        until: "the server-issued ID-token nonce",
+    }];
+
+    /// A contract name this crate has not built, and the change that builds it.
+    #[derive(Debug)]
+    struct Pending {
+        name: &'static str,
+        until: &'static str,
+    }
+
     #[test]
     fn the_contract_and_this_crate_name_the_same_prefixes_in_both_directions() {
         // A prefix the contract adds must fail the build until it is modelled, and one removed
@@ -379,8 +393,30 @@ mod tests {
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect();
+        let in_contract = contract_prefix_names();
+        let pending: std::collections::BTreeSet<String> = PENDING_PREFIXES
+            .iter()
+            .map(|entry| entry.name.to_owned())
+            .collect();
+        let unknown: Vec<_> = pending.difference(&in_contract).collect();
+        assert!(
+            unknown.is_empty(),
+            "a pending prefix is not in the contract: {unknown:?}"
+        );
+        assert!(
+            PENDING_PREFIXES.iter().all(|entry| !entry.until.is_empty()),
+            "every pending entry names the change that removes it"
+        );
+        let built_already: Vec<&Pending> = PENDING_PREFIXES
+            .iter()
+            .filter(|entry| modelled.contains(entry.name))
+            .collect();
+        assert!(
+            built_already.is_empty(),
+            "a pending entry is modelled already; remove it from PENDING_PREFIXES: {built_already:?}"
+        );
         let built: std::collections::BTreeSet<String> =
-            contract_prefix_names().into_iter().collect();
+            in_contract.difference(&pending).cloned().collect();
         assert_eq!(modelled, built);
     }
 
